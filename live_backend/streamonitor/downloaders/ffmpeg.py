@@ -446,7 +446,11 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
         nonlocal stall_count, last_agg_log_time
         stall_count += 1
         if stall_count <= FFSettings.STALL_LOG_SUPPRESS_AFTER:
-            self.logger.error(message)
+            # One stall or abnormal exit that the next attempt recovers from is
+            # a WARNING; a capture that stalls again is an ERROR. After the
+            # 2026-10-10 fixes, single low-speed blips were most of what still
+            # reached the error log.
+            (self.logger.warning if stall_count == 1 else self.logger.error)(message)
         else:
             now = time.monotonic()
             if now - last_agg_log_time >= FFSettings.AGG_LOG_INTERVAL_SEC:

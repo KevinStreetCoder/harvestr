@@ -7,6 +7,7 @@ import time
 import random
 import asyncio
 import threading
+import concurrent.futures
 from typing import Dict, List, Optional, Union
 from urllib.parse import urlparse
 
@@ -81,11 +82,27 @@ def _ensure_loop():
         return _loop
 
 
-def _run(coro):
-    """Run a coroutine in the background loop and wait for result."""
+_RUN_TIMEOUT_S = 120.0  # 2 minute max wait for one synchronous request
+
+
+def _run(coro, what: str = "HTTP request"):
+    """Run a coroutine in the background loop and wait for its result.
+
+    On timeout the coroutine is now CANCELLED: it used to run on after its
+    caller had given up, still holding one of the 32 global HTTP slots, so
+    during an outage abandoned requests queued up behind each other. And the
+    error now says what happened -- concurrent.futures raises a bare
+    TimeoutError() whose str() is empty, which is where log lines such as
+    "Error checking room access: " (nothing after the colon) came from."""
     loop = _ensure_loop()
     future = asyncio.run_coroutine_threadsafe(coro, loop)
-    return future.result(timeout=120)  # 2 minute max wait
+    try:
+        return future.result(timeout=_RUN_TIMEOUT_S)
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        raise TimeoutError(
+            f"{what}: no response within {_RUN_TIMEOUT_S:.0f}s "
+            f"(network down, or too many requests queued)") from None
 
 
 # ---------- Host state ----------
@@ -542,7 +559,9 @@ class CFSessionManager:
     def request(self, method: str, url: Union[str, tuple], **kwargs):
         """Synchronous request wrapper."""
         url = self._normalize_url(url)
-        return _run(self._request_async(method, url, **kwargs))
+        host = urlparse(url).hostname or url[:60]
+        return _run(self._request_async(method, url, **kwargs),
+                    what=f"{method} {host}")
 
     def get(self, url: Union[str, tuple], **kwargs):
         """Synchronous GET request."""

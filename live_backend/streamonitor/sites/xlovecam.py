@@ -1,15 +1,19 @@
 import requests
 from typing import Optional, Dict, Any, Tuple, List
-from streamonitor.bot import Bot
+from streamonitor.bot import Bot, exc_text
 from streamonitor.enums import Status
 
 
 class XLoveCam(Bot):
     site: str = 'XLoveCam'
     siteslug: str = 'XLC'
+    # XLoveCam's free HLS edge often runs below real time while still
+    # delivering a usable stream; see ffmpeg.py's low-speed check.
+    ffmpeg_low_speed_needs_stall = True
 
     def __init__(self, username: str) -> None:
         super().__init__(username)
+        self._id_lookup_net_error: bool = False
         self._id: Optional[int] = self.getPerformerId()
         self.url = self.getWebsiteURL()
 
@@ -46,6 +50,10 @@ class XLoveCam(Bot):
             
             if not response.ok:
                 self.logger.warning(f"Failed to get performer list: HTTP {response.status_code}")
+                # A 403/429/5xx (Cloudflare 522s happen) is the site, not the
+                # model: retry later rather than call the model nonexistent.
+                if response.status_code in (403, 429) or response.status_code >= 500:
+                    self._id_lookup_net_error = True
                 return None
                 
             resp = response.json()
@@ -60,23 +68,22 @@ class XLoveCam(Bot):
                         return performer.get('id')
             return None
             
-        except requests.exceptions.RequestException as e:
-            self.logger.error(f"Network error getting performer ID: {e}")
+        except (requests.exceptions.RequestException, TimeoutError,
+                ConnectionError, OSError) as e:
+            # Transient network failure (curl_cffi's errors are OSError too).
+            # This used to RETURN Status.RATELIMIT -- an enum -- which then
+            # became the performer id, so every later status call posted
+            # performerId=Status.RATELIMIT. Return None and remember why, so
+            # getStatus() retries the lookup instead of calling the model
+            # nonexistent.
+            self._id_lookup_net_error = True
+            self.logger.debug(f"Performer id lookup failed: {exc_text(e)}")
             return None
-        except (TimeoutError, ConnectionError, OSError) as e:
-            # curl_cffi (CFSessionManager) raises a parallel exception
-            # tree from requests.exceptions — its TimeoutError /
-            # ConnectionError / DNSError all subclass OSError, NOT
-            # requests.exceptions.RequestException. Without this catch,
-            # transient socket failures fall through to the noisy
-            # catch-all and are logged as ERROR instead of RATELIMIT.
-            self.logger.debug(f"Network/timeout {type(e).__name__}: {e}")
-            return Status.RATELIMIT
-        except (KeyError, ValueError) as e:
-            self.logger.error(f"Error parsing performer response: {e}")
+        except (KeyError, ValueError, AttributeError) as e:
+            self.logger.error(f"Error parsing performer response: {exc_text(e)}")
             return None
         except Exception as e:
-            self.logger.error(f"Unexpected error getting performer ID: {e}")
+            self.logger.error(f"Unexpected error getting performer ID: {exc_text(e)}")
             return None
 
     def getVideoUrl(self) -> Optional[str]:
@@ -88,7 +95,14 @@ class XLoveCam(Bot):
     def getStatus(self) -> Status:
         """Check the current status of the stream."""
         if self._id is None:
-            return Status.NOTEXIST
+            # The lookup in __init__ failed. If that was the network (e.g. the
+            # PC had just woken up), try again rather than declaring the model
+            # nonexistent -- NOTEXIST stops the bot for good.
+            self._id_lookup_net_error = False
+            self._id = self.getPerformerId()
+            if self._id is None:
+                return (Status.RATELIMIT if self._id_lookup_net_error
+                        else Status.NOTEXIST)
 
         try:
             data = {

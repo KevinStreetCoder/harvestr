@@ -7,7 +7,7 @@ import threading
 import requests
 from typing import Optional, Dict, List, Any, Union
 from urllib.parse import urljoin, urlparse, urlunparse, urlencode, parse_qsl
-from streamonitor.bot import Bot
+from streamonitor.bot import Bot, exc_text, is_network_error
 from streamonitor.enums import Status
 
 
@@ -131,7 +131,7 @@ def _getVideoCamSoda(self_bot, url: str, filename: str) -> bool:
                 consecutive_errors = 0
                 reached = True
             except Exception as e:
-                self_bot.logger.warning(f"Playlist fetch error: {e}")
+                self_bot.logger.warning(f"Playlist fetch error: {exc_text(e)}")
                 time.sleep(POLL_INTERVAL)
                 continue
 
@@ -200,7 +200,7 @@ def _getVideoCamSoda(self_bot, url: str, filename: str) -> bool:
             time.sleep(POLL_INTERVAL)
 
     except Exception as e:
-        self_bot.logger.error(f"CamSoda download error: {e}")
+        self_bot.logger.error(f"CamSoda download error: {exc_text(e)}")
         return False
     finally:
         if fp is not None:
@@ -266,6 +266,35 @@ class CamSoda(Bot):
             return False
         return isinstance(data, dict) and data.get("error") == "No username found."
 
+    # code -> monotonic time it was last logged at WARNING (see _noteHttp)
+    _http_note_at: Dict[int, float] = {}
+    _http_note_lock = threading.Lock()
+
+    @classmethod
+    def _noteHttp(cls, bot, r) -> None:
+        """Log an unexpected API status -- with the start of the body -- at
+        WARNING the first time in 10 min a code shows up, DEBUG after that.
+
+        The bulk poller used to turn every non-200 into a silent UNKNOWN. After
+        the 12:25 restart ~30 models sat at "Unknown error" for ~9 minutes and
+        the only trace was "HTTP 400 for user X", with no hint of what CamSoda
+        objected to."""
+        code = getattr(r, "status_code", 0)
+        now = time.monotonic()
+        with cls._http_note_lock:
+            loud = now - cls._http_note_at.get(code, -1e9) >= 600
+            if loud:
+                cls._http_note_at[code] = now
+        if not loud:
+            bot.logger.debug(f"HTTP {code} for user {bot.username}")
+            return
+        try:
+            body = " ".join((r.text or "")[:200].split())
+        except Exception:
+            body = ""
+        bot.logger.warning(f"HTTP {code} for user {bot.username}"
+                           + (f" -- {body}" if body else ""))
+
     @classmethod
     def getStatusBulk(cls, streamers):
         """
@@ -320,6 +349,7 @@ class CamSoda(Bot):
                     continue
 
                 if r.status_code != 200:
+                    cls._noteHttp(streamer, r)
                     streamer.setStatus(Status.UNKNOWN)
                     time.sleep(0.5)
                     continue
@@ -343,7 +373,15 @@ class CamSoda(Bot):
                         streamer.setStatus(Status.UNKNOWN)
 
             except Exception as e:
-                streamer.setStatus(Status.ERROR)
+                # A network failure (DNS, timeout -- all OSError subclasses)
+                # is transient, not a broken model: RATELIMIT, like the
+                # per-bot path. Only anything else is an ERROR.
+                if is_network_error(e):
+                    streamer.logger.debug(f"status poll failed: {exc_text(e)}")
+                    streamer.setStatus(Status.RATELIMIT)
+                else:
+                    streamer.logger.warning(f"status poll failed: {exc_text(e)}")
+                    streamer.setStatus(Status.ERROR)
 
             # Pace requests: ~1 req/sec to stay under CamSoda's rate limit
             time.sleep(1.0)
@@ -363,7 +401,7 @@ class CamSoda(Bot):
             elif self._isNoSuchUser(response):
                 return {"error": "No username found."}
             elif response.status_code != 200:
-                self.logger.warning(f"HTTP {response.status_code} for user {self.username}")
+                self._noteHttp(self, response)
                 return {"__status__": Status.UNKNOWN}
 
             data = response.json()

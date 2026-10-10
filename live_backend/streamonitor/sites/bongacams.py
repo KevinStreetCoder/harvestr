@@ -1,6 +1,6 @@
 import requests
 from typing import Optional, Tuple, List
-from streamonitor.bot import Bot
+from streamonitor.bot import Bot, exc_text
 from streamonitor.enums import Status
 
 
@@ -108,7 +108,7 @@ class BongaCams(Bot):
                         return Status.OFFLINE
                     return Status.PUBLIC
                 except Exception as e:
-                    self.logger.warning(f"Error checking playlist: {e}")
+                    self.logger.warning(f"Error checking playlist: {exc_text(e)}")
                     return Status.OFFLINE
             else:
                 return Status.OFFLINE

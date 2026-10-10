@@ -225,6 +225,48 @@ def _may_delete(path, logger=None, why=""):
     return False
 
 
+def exc_text(e: BaseException) -> str:
+    """'Type: message' for a log line. str() of some exceptions is EMPTY --
+    a timed-out request is a bare TimeoutError() -- which produced log lines
+    like 'Error checking room access: ' with nothing after the colon."""
+    msg = str(e).strip()
+    return f"{type(e).__name__}: {msg}" if msg else type(e).__name__
+
+
+def is_network_error(e: BaseException) -> bool:
+    """A transient transport failure (DNS, connect, TLS, reset, timeout).
+
+    requests, curl_cffi and the builtin TimeoutError / ConnectionError all
+    derive from OSError, so one check covers every HTTP client in use here."""
+    return isinstance(e, OSError)
+
+
+_STREAM_INF_RE = None
+
+
+def _m3u8_loads_lenient(doc: str) -> 'm3u8.M3U8':
+    """m3u8.loads() that tolerates an #EXT-X-STREAM-INF without BANDWIDTH.
+
+    BANDWIDTH is mandatory per the HLS spec, so the m3u8 library raises
+    KeyError('bandwidth') when a CDN leaves it out -- seen on BongaCams
+    masters (upstream lossless1024/StreaMonitor#353), where it meant the
+    model could never be recorded. Retry once with BANDWIDTH=0 filled in;
+    resolution selection does not use it."""
+    global _STREAM_INF_RE
+    try:
+        return m3u8.loads(doc)
+    except KeyError as e:
+        if e.args != ('bandwidth',):
+            raise
+    import re as _re
+    if _STREAM_INF_RE is None:
+        _STREAM_INF_RE = _re.compile(r'^(#EXT-X-(?:I-FRAME-)?STREAM-INF:)(?!.*\bBANDWIDTH=)(.*)$',
+                                     _re.MULTILINE)
+    return m3u8.loads(_STREAM_INF_RE.sub(
+        lambda m: m.group(1) + 'BANDWIDTH=0' + (',' + m.group(2) if m.group(2) else ''),
+        doc))
+
+
 # Global locks for thread-safe operations
 _print_lock = Lock()
 _filename_lock = RLock()  # Reentrant lock for nested filename operations
@@ -294,6 +336,16 @@ class Bot(Thread):
     # poller can lag a freshly-added model, which left newly added CB/SC/CS
     # models stuck NOTRUNNING (online but never recording).
     suppress_boot_poll: bool = False
+    # When True (set by LiveManager ONLY during its startup restore), RoomIdBot
+    # sites whose status path can resolve the room id on its own (lazy_room_id)
+    # skip the network lookup in __init__. The restore used to do it inline, one
+    # model at a time: 464 StripChat models without a saved room_id kept the
+    # bulk poller from starting for ~16 min on every boot.
+    defer_room_id_lookup: bool = False
+    # A boot bot on a bulk-update site that is STILL NOTRUNNING this long after
+    # its thread started self-polls once anyway -- a safety net in case the bulk
+    # poller never reaches it. Normally the bulk poller answers within a cycle.
+    boot_self_poll_grace: int = 600
     ratelimit: bool = False
     bulk_update: bool = False  # Override True in sites that support bulk status updates
     # When True, this site's stream tokens are bound to the exit IP (e.g.
@@ -423,6 +475,8 @@ class Bot(Thread):
         # card to ERROR or log at ERROR for them; we only escalate after several
         # in a row (a genuinely stuck-online model). Reset on any successful record.
         self._consec_dl_fail: int = 0
+        # Consecutive polls that came back RATELIMIT; drives the backoff in run().
+        self._ratelimit_streak: int = 0
         # Path of the file the active recording is currently writing to (set by the
         # downloader). Lets the LiveManager measure real-time write speed by
         # os.path.getsize on it, since video_files_total_size is only cache-updated.
@@ -530,6 +584,16 @@ class Bot(Thread):
         if self.drop_retry_sec:
             return min(self.drop_retry_sec * n, self.drop_retry_max)
         return self.sleep_on_error * n
+
+    def _ratelimit_backoff(self) -> float:
+        """Wait after a RATELIMIT poll: 30, 60, 120 s, then sleep_on_ratelimit.
+
+        RATELIMIT used to back off only on Chaturbate, the one site that sets
+        self.ratelimit. Every other site re-polled on the 8 s offline cadence,
+        so an exit-IP block (Cam4 403) or a network outage was hit ~8 times a
+        minute per model. A wake (VPN rotation, restart) still cuts it short."""
+        n = max(1, self._ratelimit_streak)
+        return float(min(self.sleep_on_ratelimit, 30 * 2 ** min(n - 1, 8)))
 
     def _dl_fail_threshold(self) -> int:
         """Consecutive failed attempts before a PUBLIC model shows ERROR (logged
@@ -669,6 +733,10 @@ class Bot(Thread):
 
             # Reset offline timing on restart
             self._last_restart_time = datetime.now().timestamp()
+            # A fresh wait for status (see boot_self_poll_grace), and a fresh
+            # rate-limit backoff.
+            self._awaiting_since = monotonic()
+            self._ratelimit_streak = 0
 
             # Fire the wake signal so any sleep currently in flight
             # (sleep_on_long_offline = 10+ min, sleep_on_ratelimit
@@ -1025,7 +1093,10 @@ class Bot(Thread):
             # stagger (they're not urgent — they were already stuck).
             import random as _r
             from streamonitor.enums import Status as _S
-            _was_active = self.previous_status in (_S.PUBLIC, _S.RECORDING) \
+            # Status has no RECORDING member: naming it raised AttributeError
+            # whenever previous_status was already set here (a bulk poll can
+            # land between restart() and this line), killing the bot thread.
+            _was_active = self.previous_status == _S.PUBLIC \
                           if hasattr(self, "previous_status") and self.previous_status else False
             if not getattr(self, "_is_boot_bot", True):
                 # Added via the UI after boot -> single bot, no thundering herd.
@@ -1042,6 +1113,9 @@ class Bot(Thread):
             # used to read self._offline_time before run() started.
             if not hasattr(self, '_offline_time'):
                 self._offline_time = 0
+            # When this bot started waiting for its first status (reset by
+            # restart()); boot_self_poll_grace is measured from here.
+            self._awaiting_since = monotonic()
 
             while self.running and not self.quitting:
                 try:
@@ -1056,9 +1130,19 @@ class Bot(Thread):
                     # restored bulk bots at once (CB via the proxy, with retries)
                     # saturated the GIL and stalled _restore()/app.run() for
                     # minutes. Non-bulk sites have no bulk poller, so always poll.
+                    #
+                    # Boot bots don't self-poll even after that window closes:
+                    # the bulk poller already covers them, and the self-polls of
+                    # every bulk bot it hadn't reached yet all fired in the same
+                    # second -- CamSoda answered that burst with HTTP 400 for
+                    # ~30 models and left them "Unknown" for ~9 minutes.
+                    # boot_self_poll_grace keeps a late safety net.
                     if not self.bulk_update or (
                             self.sc == Status.NOTRUNNING
-                            and not type(self).suppress_boot_poll):
+                            and not type(self).suppress_boot_poll
+                            and (not self._is_boot_bot
+                                 or monotonic() - getattr(self, "_awaiting_since", 0.0)
+                                 > self.boot_self_poll_grace)):
                         try:
                             self.sc = self.getStatus()
                         except Exception as e:
@@ -1228,12 +1312,19 @@ class Bot(Thread):
                     self._sleep(self.sleep_on_error)
                     continue
 
+                # Consecutive RATELIMIT polls, for every site (only Chaturbate
+                # sets self.ratelimit itself).
+                if self.sc == Status.RATELIMIT:
+                    self._ratelimit_streak += 1
+                else:
+                    self._ratelimit_streak = 0
+
                 if self.quitting:
                     break
                 elif self.bulk_update:
                     self._sleep(1)
-                elif self.ratelimit:
-                    self._sleep(self.sleep_on_ratelimit)
+                elif self.ratelimit or self._ratelimit_streak:
+                    self._sleep(self._ratelimit_backoff())
                 elif self._offline_time > self.long_offline_timeout:
                     self._sleep(self.sleep_on_long_offline)
                 elif self.sc == Status.PRIVATE:
@@ -1273,7 +1364,7 @@ class Bot(Thread):
             if isinstance(m3u_data, m3u8.M3U8):
                 variant_m3u8 = m3u_data
             elif isinstance(m3u_data, str):
-                variant_m3u8 = m3u8.loads(m3u_data)
+                variant_m3u8 = _m3u8_loads_lenient(m3u_data)
             elif url:
                 try:
                     result = self.session.get(
@@ -1297,10 +1388,16 @@ class Bot(Thread):
                         self.logger.error(f"Invalid M3U8 data. Response: {result.text[:200]}")
                         return None
                     
-                    variant_m3u8 = m3u8.loads(m3u8_doc)
-                    
+                    variant_m3u8 = _m3u8_loads_lenient(m3u8_doc)
+
                 except Exception as e:
-                    self.logger.error(f"Error fetching playlist: {e}")
+                    # Name the exception: a timed-out request is a bare
+                    # TimeoutError() whose str() is empty, which logged as
+                    # "Error fetching playlist: " and nothing else. Network
+                    # failures are transient -- the run loop's consecutive-
+                    # failure gate owns escalation -- so they are a WARNING.
+                    (self.logger.warning if is_network_error(e) else self.logger.error)(
+                        f"Error fetching playlist: {exc_text(e)}")
                     return None
             else:
                 return sources
@@ -1719,6 +1816,10 @@ class RoomIdBot(Bot):
     When instantiated with a numeric string, it's treated as a room_id.
     """
     site = None  # Must be set by subclass
+    # True when the site's own status path resolves a missing room_id on first
+    # use (StripChat). Only such sites may skip the lookup in __init__ during a
+    # boot restore (Bot.defer_room_id_lookup); the rest still need it here.
+    lazy_room_id: bool = False
 
     def __init__(self, username: str, room_id: Optional[str] = None) -> None:
         self.room_id: Optional[str] = room_id
@@ -1726,6 +1827,9 @@ class RoomIdBot(Bot):
             self.room_id = username
         super().__init__(username)
         if self.room_id is None:
+            if type(self).defer_room_id_lookup and self.lazy_room_id:
+                self.logger.debug('Room ID lookup deferred to the first status poll')
+                return
             self.room_id = self.getRoomIdFromUsername(username)
             if self.room_id:
                 self.logger.debug(f'Found room ID: {self.room_id}')

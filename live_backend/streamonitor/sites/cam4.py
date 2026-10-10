@@ -1,6 +1,6 @@
 import requests
 from typing import Optional, Tuple, List
-from streamonitor.bot import Bot
+from streamonitor.bot import Bot, exc_text, is_network_error
 from streamonitor.enums import Status
 
 
@@ -59,6 +59,29 @@ class Cam4(Bot):
         self.logger.debug(f"{what} failed with HTTP {code}")
         return Status.UNKNOWN
 
+    # Consecutive network failures; only the first is worth a WARNING.
+    _consec_net = 0
+
+    def _failedStatus(self, what: str, e: BaseException) -> Status:
+        """Map an exception from one Cam4 request to a Status.
+
+        Each request used to sit in its own `except Exception` that logged
+        "Error checking room access: {e}" and returned ERROR -- which also
+        swallowed network failures before the outer handler could treat them
+        as transient. A timed-out request is a bare TimeoutError() (empty
+        str), so the log read "Error checking room access: " with nothing
+        after it, and during the post-sleep network outage every Cam4 model
+        flipped to ERROR. Network trouble is now RATELIMIT (backs off, logged
+        once per streak); anything else stays ERROR and names the exception.
+        """
+        if is_network_error(e):
+            self._consec_net += 1
+            (self.logger.warning if self._consec_net == 1 else self.logger.debug)(
+                f"{what} failed: {exc_text(e)}")
+            return Status.RATELIMIT
+        self.logger.error(f"{what} failed: {exc_text(e)}")
+        return Status.ERROR
+
     def getStatus(self) -> Status:
         """Check the current status of the stream."""
         try:
@@ -76,20 +99,25 @@ class Cam4(Bot):
                         timeout=30,
                         bucket='status'
                     )
-                    
+
                     if profile_response.status_code == 403:
                         return Status.RESTRICTED
-                    elif profile_response.status_code != 200:
+                    elif profile_response.status_code in (404, 410):
                         self.logger.warning(f"Profile check failed with HTTP {profile_response.status_code}")
                         return Status.NOTEXIST
+                    elif profile_response.status_code != 200:
+                        # A 429/5xx at startup is no proof the account is
+                        # gone, and NOTEXIST stops the bot for good.
+                        return self._blockedStatus(profile_response.status_code,
+                                                   "Profile check")
 
                     profile_data = profile_response.json()
                     if not profile_data.get('online', False):
+                        self._consec_net = 0
                         return Status.OFFLINE
-                        
+
                 except Exception as e:
-                    self.logger.error(f"Error checking profile: {e}")
-                    return Status.ERROR
+                    return self._failedStatus("Profile check", e)
 
             # Check access to room
             try:
@@ -99,18 +127,18 @@ class Cam4(Bot):
                     timeout=30,
                     bucket='status'
                 )
-                
+
                 if access_response.status_code != 200:
                     return self._blockedStatus(access_response.status_code,
                                                "Access check")
-                    
+
                 access_data = access_response.json()
                 if access_data.get('privateStream', False):
+                    self._consec_net = 0
                     return Status.PRIVATE
-                    
+
             except Exception as e:
-                self.logger.error(f"Error checking room access: {e}")
-                return Status.ERROR
+                return self._failedStatus("Room access check", e)
 
             # Get stream info
             try:
@@ -120,20 +148,21 @@ class Cam4(Bot):
                     timeout=30,
                     bucket='status'
                 )
-                
+
                 if stream_response.status_code == 204:
+                    self._consec_net = 0
                     return Status.OFFLINE
                 elif stream_response.status_code == 200:
                     self.lastInfo = stream_response.json()
                     self._consec_block = 0
+                    self._consec_net = 0
                     return Status.PUBLIC
                 else:
                     return self._blockedStatus(stream_response.status_code,
                                                "Stream info check")
-                    
+
             except Exception as e:
-                self.logger.error(f"Error getting stream info: {e}")
-                return Status.ERROR
+                return self._failedStatus("Stream info check", e)
 
         except requests.exceptions.RequestException as e:
             self.logger.error(f"Network error checking status: {e}")

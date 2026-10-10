@@ -19,6 +19,9 @@ class FFSettings:
     STALL_SAME_TIME_SEC = 20  # PTS frozen for this long = stall
     SPEED_LOW_THRESHOLD = 0.80  # Speed below this is "low"
     SPEED_LOW_SUSTAIN_SEC = 25  # Low speed sustained this long = stall
+    # For bots with ffmpeg_low_speed_needs_stall: low speed only counts once
+    # the output file has also not grown for this long.
+    SPEED_LOW_GROWTH_GRACE_SEC = 10
     MAX_SINGLE_LAG_SEC = 12  # Single lag event above this = immediate stall
     MAX_CONSEC_SKIP_LINES = 5  # Consecutive skip messages = stall
     FALLBACK_NO_STDERR_SEC = 35  # No stderr activity fallback

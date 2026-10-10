@@ -238,6 +238,19 @@ if _STREAMONITOR_PATH:
                 except Exception:
                     pass
         available = True
+        # This module's own INFO lines (restore timing, bulk poller start,
+        # room-id saves, tmp sweeps) had no handler at INFO and went nowhere,
+        # so a slow boot left no trace. Send them to the same streamonitor.log
+        # the bots write; WARNING+ still reaches live-errors.log / the UI feed.
+        try:
+            from streamonitor import log as _smlog
+            _sm_fh = _smlog._streamonitor_file_handler(logging.INFO)
+            if _sm_fh not in log.handlers:
+                log.addHandler(_sm_fh)
+            if log.level == logging.NOTSET or log.level > logging.INFO:
+                log.setLevel(logging.INFO)
+        except Exception:
+            pass
         log.info(f"  [live] StreaMonitor found at {_STREAMONITOR_PATH} "
                  f"— {len(SITES)} site modules loaded")
     except Exception as e:
@@ -395,6 +408,8 @@ class LiveManager:
         self.downloads_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = self.downloads_dir / "live_models.json"
         self._lock = threading.RLock()
+        # One live_models.json write at a time (see _save).
+        self._save_lock = threading.Lock()
         self._models: Dict[str, _RunningModel] = {}   # key = "username|site"
         # Live recordings folder — honors config.live.live_output_dir if set,
         # otherwise defaults to downloads/_live/.
@@ -413,20 +428,28 @@ class LiveManager:
         # started below fills in per-model recorded sizes within seconds. Reset
         # the flag right after restore so UI-created bots (one cheap scan) still
         # populate their size immediately.
+        # Also defer the network room-id lookup of RoomIdBot sites that can do
+        # it lazily (StripChat): doing it here, one model at a time, kept the
+        # bulk poller from starting for ~16 min on every boot.
         if Bot is not None:
             try:
                 Bot.defer_init_scan = True
                 Bot.suppress_boot_poll = True
+                Bot.defer_room_id_lookup = True
             except Exception:
                 pass
+        _t_restore = time.monotonic()
         try:
             self._restore()
         finally:
             if Bot is not None:
                 try:
                     Bot.defer_init_scan = False
+                    Bot.defer_room_id_lookup = False
                 except Exception:
                     pass
+        log.info(f"[live] restore took {time.monotonic() - _t_restore:.1f}s "
+                 f"({len(self._models)} models)")
         # Keep suppress_boot_poll TRUE for a short window AFTER restore, then
         # reset it in the background, so the bulk poller covers the restored bots
         # BEFORE they could self-poll. Otherwise 1000+ bulk bots fire getStatus
@@ -468,6 +491,16 @@ class LiveManager:
         # storm, then wake the affected bots. No-op unless configured
         # (vpn_config.json / STRMNTR_VPN_ROTATE) -- see VPN_SETUP.md.
         self._vpn_watchdog = self._start_vpn_watchdog()
+        # Record which ffmpeg build (and TLS backend) captures will use, once,
+        # in the background -- see ffmpeg_build_info for why it matters.
+        def _probe_ffmpeg():
+            try:
+                from streamonitor.downloaders.ffmpeg import ffmpeg_build_info
+                ffmpeg_build_info(log)
+            except Exception as e:
+                log.debug(f"[live] ffmpeg probe: {type(e).__name__}: {e}")
+        threading.Thread(target=_probe_ffmpeg, name="live-ffmpeg-probe",
+                         daemon=True).start()
 
     def _start_scan_sweeper(self):
         """One-shot daemon that runs each bot's deferred folder scan
@@ -617,6 +650,25 @@ class LiveManager:
             self._save()
         return len(renamed)
 
+    def _sync_room_ids(self) -> int:
+        """Persist room ids the bots resolved at runtime.
+
+        The saved entry only ever carried the room_id it was created with, so a
+        StripChat id resolved later lived in memory only and every restart
+        looked all of them up again (464 of 765 models). Copy them over and
+        save once, so the next boot starts with them."""
+        changed = 0
+        with self._lock:
+            for rm in self._models.values():
+                rid = getattr(rm.bot, "room_id", None)
+                if rid and str(rid) != str(rm.room_id or ""):
+                    rm.room_id = str(rid)
+                    changed += 1
+        if changed:
+            log.info(f"[live] saving {changed} newly resolved room id(s)")
+            self._save()
+        return changed
+
     def _wake_site_bots(self, site_slug: str) -> None:
         """After a VPN rotation, clear the ratelimit backoff and wake the given
         site's bots so they immediately re-poll on the new exit IP."""
@@ -706,17 +758,32 @@ class LiveManager:
                     if bots:
                         cls.getStatusBulk(bots)
                 except Exception as e:
-                    log.debug(f"[live] bulk poll {name}: {type(e).__name__}: {e}")
+                    # A crashing bulk poll leaves that whole site without
+                    # status updates, so it must be visible -- but once per
+                    # 10 min, not every 10 s cycle.
+                    _now = _time.monotonic()
+                    if _now - _last_err.get(name, -1e9) >= 600:
+                        _last_err[name] = _now
+                        log.warning(f"[live] bulk poll {name} failed: "
+                                    f"{type(e).__name__}: {e}")
+                    else:
+                        log.debug(f"[live] bulk poll {name}: {type(e).__name__}: {e}")
                 _time.sleep(10)
+
+        _last_err: Dict[str, float] = {}
 
         def _renames_loop() -> None:
             # Cheap attribute compare over the fleet, so a self-renamed bot is
-            # re-keyed within ~10 s.
+            # re-keyed within ~10 s, and a room id resolved at runtime is saved.
             while True:
                 try:
                     self._sync_renames()
                 except Exception as e:
                     log.debug(f"[live] sync renames: {type(e).__name__}: {e}")
+                try:
+                    self._sync_room_ids()
+                except Exception as e:
+                    log.debug(f"[live] sync room ids: {type(e).__name__}: {e}")
                 _time.sleep(10)
 
         log.info(f"[live] bulk poller started for: "
@@ -1037,26 +1104,55 @@ class LiveManager:
         log.info(f"  [live] restored {len(self._models)} models from config")
 
     def _save(self) -> None:
-        """Persist current model list atomically."""
+        """Persist current model list atomically.
+
+        Serialised by _save_lock. Concurrent callers (UI actions, toggles, the
+        rename / room-id sync) all wrote the same .json.tmp, and on Windows the
+        loser's os.replace failed with WinError 32 ("being used by another
+        process"), dropping that save. A replace can also collide briefly with
+        an antivirus scan, so it is retried a few times.
+
+        During a shutdown drain the saved `running` flags come from the moment
+        the drain began (see stop_all_for_shutdown): a save landing mid-drain
+        must not record every model as stopped. (Only for 5 minutes: if the
+        process was not killed after all, normal saves resume.)"""
+        intent = getattr(self, "_shutdown_running", None)
+        if intent is not None and \
+                time.monotonic() - getattr(self, "_shutdown_at", 0.0) > 300:
+            intent = None
         entries = []
         with self._lock:
-            for _, rm in self._models.items():
+            for key, rm in self._models.items():
                 bot = rm.bot
+                running = bool(getattr(bot, "running", False))
+                if intent is not None:
+                    running = intent.get(key, running)
                 e: Dict[str, Any] = {
                     "username": rm.username,
                     "site": rm.site,
-                    "running": bool(getattr(bot, "running", False)),
+                    "running": running,
                 }
-                if rm.room_id:
-                    e["room_id"] = rm.room_id
+                # The bot's own value wins: StripChat resolves its room id at
+                # runtime, and keeping it saves a lookup on every boot.
+                rid = getattr(bot, "room_id", None) or rm.room_id
+                if rid:
+                    e["room_id"] = str(rid)
                 entries.append(e)
-        tmp = self.config_path.with_suffix(".json.tmp")
-        try:
-            tmp.write_text(json.dumps(entries, indent=2, ensure_ascii=False),
-                           encoding="utf-8")
-            os.replace(tmp, self.config_path)
-        except Exception as e:
-            log.warning(f"  [live] save: {e}")
+        data = json.dumps(entries, indent=2, ensure_ascii=False)
+        with self._save_lock:
+            tmp = self.config_path.with_suffix(".json.tmp")
+            try:
+                tmp.write_text(data, encoding="utf-8")
+                for attempt in range(6):
+                    try:
+                        os.replace(tmp, self.config_path)
+                        break
+                    except PermissionError:
+                        if attempt == 5:
+                            raise
+                        time.sleep(0.25 * (attempt + 1))
+            except Exception as e:
+                log.warning(f"  [live] save: {e}")
 
     def _create_bot(self, username: str, site: str,
                     *, room_id: Optional[str] = None,
@@ -1280,9 +1376,14 @@ class LiveManager:
         pressed Start all.
 
         Stopping without saving keeps the on-disk file describing what the user
-        wanted running, so a restart comes back recording on its own.
+        wanted running, so a restart comes back recording on its own. Any save
+        that still happens during the drain (a room-id sync, a rename) writes
+        the running-state captured here, not the half-drained one.
         """
         with self._lock:
+            self._shutdown_running = {k: bool(getattr(rm.bot, "running", False))
+                                      for k, rm in self._models.items()}
+            self._shutdown_at = time.monotonic()
             bots = [rm.bot for rm in self._models.values()]
         stopped = 0
         for bot in bots:

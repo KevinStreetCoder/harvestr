@@ -39,6 +39,93 @@ if TYPE_CHECKING:
     from streamonitor.bot import Bot
 
 
+# ── ffmpeg exit codes ────────────────────────────────────────────────────────
+# On Windows ffmpeg's negative AVERROR return value arrives as an unsigned
+# 32-bit number, so the log said "Abnormal exit code 3199971767" -- unreadable
+# without a calculator. Name the common ones.
+def _mktag(a, b, c, d) -> int:
+    o = lambda x: x if isinstance(x, int) else ord(x)
+    return o(a) | (o(b) << 8) | (o(c) << 16) | (o(d) << 24)
+
+
+_RC_NAMES = {
+    -_mktag(0xF8, '4', '0', '0'): "HTTP 400 Bad Request",
+    -_mktag(0xF8, '4', '0', '1'): "HTTP 401 Unauthorized",
+    -_mktag(0xF8, '4', '0', '3'): "HTTP 403 Forbidden",
+    -_mktag(0xF8, '4', '0', '4'): "HTTP 404 Not Found",
+    -_mktag(0xF8, '4', 'X', 'X'): "HTTP 4xx",
+    -_mktag(0xF8, '5', 'X', 'X'): "HTTP 5xx",
+    -_mktag('I', 'N', 'D', 'A'): "invalid data (not a playable stream, e.g. a private-show error page)",
+    -_mktag('E', 'O', 'F', ' '): "end of file",
+    -_mktag('E', 'X', 'I', 'T'): "exit requested",
+    -5: "I/O error (EIO; on Windows ffmpeg builds that use GnuTLS this is "
+        "often an HTTPS certificate check failing -- upstream #373)",
+    -22: "invalid argument (EINVAL)",
+    0xC000013A - (1 << 32): "terminated (console closed / Ctrl+C)",
+}
+# Socket errno values differ between the Windows CRT and Linux.
+_RC_NAMES.update({-138: "connection timed out", -110: "host unreachable",
+                  -107: "connection refused", -108: "connection reset"}
+                 if sys.platform == 'win32' else
+                 {-110: "connection timed out", -113: "host unreachable",
+                  -111: "connection refused", -104: "connection reset"})
+
+
+def describe_ffmpeg_rc(rc) -> str:
+    """'3199971767 (invalid data ...)' for a raw ffmpeg return code."""
+    try:
+        r = int(rc)
+    except (TypeError, ValueError):
+        return str(rc)
+    signed = r - (1 << 32) if r > 0x7FFFFFFF else r
+    name = _RC_NAMES.get(signed)
+    return f"{rc} ({name})" if name else str(rc)
+
+
+# ── ffmpeg build / TLS backend ───────────────────────────────────────────────
+_BUILD_INFO = None
+_BUILD_LOCK = threading.Lock()
+
+
+def ffmpeg_build_info(logger=None) -> dict:
+    """Version line + TLS backend of the ffmpeg in use, probed once.
+
+    Logged once so a support question can be answered from the log. On
+    Windows a GnuTLS build is called out: those builds fail the HTTPS
+    certificate check on some cam CDNs, and Cam4 captures then die at once
+    with return code 4294967291 (EIO) -- upstream #373, fixed there by
+    switching to a build that uses Windows' own TLS (Schannel)."""
+    global _BUILD_INFO
+    with _BUILD_LOCK:
+        if _BUILD_INFO is not None:
+            return _BUILD_INFO
+        info = {"version": "", "tls": "unknown"}
+        try:
+            out = subprocess.check_output(
+                [FFMPEG_PATH, '-hide_banner', '-version'],
+                stderr=subprocess.STDOUT, timeout=10, text=True, errors='replace',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            info["version"] = (out.splitlines() or [""])[0].strip()
+            for tls in ("schannel", "openssl", "gnutls", "mbedtls", "securetransport"):
+                if f"--enable-{tls}" in out:
+                    info["tls"] = tls
+                    break
+        except Exception as e:
+            info["version"] = f"unavailable ({type(e).__name__}: {e})"
+        _BUILD_INFO = info
+    if logger is not None:
+        try:
+            logger.info(f"ffmpeg: {info['version'] or '?'} (TLS: {info['tls']})")
+            if sys.platform == 'win32' and info["tls"] == "gnutls":
+                logger.warning(
+                    "This ffmpeg build uses GnuTLS. On Windows such builds fail "
+                    "HTTPS certificate checks on some CDNs (Cam4 captures exit "
+                    "4294967291, upstream issue #373); if that happens, install "
+                    "an ffmpeg build that uses Schannel.")
+        except Exception:
+            pass
+    return info
+
 
 def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
     """
@@ -641,9 +728,18 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
                 stall_reason = f"frozen pts {int(now - last_pts_change)}s"
                 break
             
-            # Sustained low speed check
+            # Sustained low speed check. A bot can ask for it to count only
+            # while the output has ALSO stopped growing: XLoveCam's free HLS
+            # edge runs below real time (speed < 0.8x) while still delivering
+            # a usable stream, and killing ffmpeg every ~35 s for that split
+            # one show into dozens of files without ever recovering speed --
+            # a restart cannot make the CDN faster. A real stall still ends in
+            # frozen-pts / inactivity below, or here once growth stops.
             if low_speed_start is not None and \
-               (now - low_speed_start) > FFSettings.SPEED_LOW_SUSTAIN_SEC:
+               (now - low_speed_start) > FFSettings.SPEED_LOW_SUSTAIN_SEC and \
+               not (getattr(self, "ffmpeg_low_speed_needs_stall", False)
+                    and out_path
+                    and (now - last_output_growth) < FFSettings.SPEED_LOW_GROWTH_GRACE_SEC):
                 stalled = True
                 stall_reason = f"sustained low speed {int(now - low_speed_start)}s"
                 break
@@ -770,7 +866,7 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
             self.logger.info("FFmpeg ended normally.")
             break
         else:
-            log_stall(f"Abnormal exit code {ret}; restarting (attempt {attempt}/{FFSettings.MAX_RESTARTS_ON_STALL})")
+            log_stall(f"Abnormal exit code {describe_ffmpeg_rc(ret)}; restarting (attempt {attempt}/{FFSettings.MAX_RESTARTS_ON_STALL})")
             # Early give-up for ghost/offline streams (single-file output only):
             # if ffmpeg keeps exiting abnormally without ever writing real data,
             # stop instead of burning every attempt. A recording that already

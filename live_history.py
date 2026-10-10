@@ -74,7 +74,37 @@ class LiveHistory:
         self._snap_cache: Dict[str, tuple] = {}
         self._last_flush = 0.0
         self._dirty = False                   # transitions not yet on disk
+        self._sweep_orphan_tmps()
         self._load()
+
+    def _sweep_orphan_tmps(self, min_age_s: float = 3600.0) -> int:
+        """Remove ._live_history.*.tmp files that earlier runs left behind.
+
+        Before _flush() learned to clean up after a failed rewrite, every
+        failed os.replace left a full-size copy of the history in downloads\\
+        -- 351 of them, 2.4 GB, on this machine. They are this class's own
+        scratch files (never a recording), and anything an hour old cannot
+        belong to a rewrite still in flight."""
+        import glob
+        import time as _time
+        removed = freed = 0
+        now = _time.time()
+        for p in glob.glob(str(self.path.parent / "._live_history.*.tmp")):
+            try:
+                st = os.stat(p)
+                if now - st.st_mtime < min_age_s:
+                    continue
+                os.remove(p)
+                removed += 1
+                freed += st.st_size
+            except OSError:
+                continue
+        if removed:
+            import logging
+            logging.getLogger("harvestr.live").info(
+                f"[live] removed {removed} orphaned history temp file(s), "
+                f"{freed / 1024 ** 3:.1f} GB freed")
+        return removed
 
     def _load(self) -> None:
         if not self.path.exists():

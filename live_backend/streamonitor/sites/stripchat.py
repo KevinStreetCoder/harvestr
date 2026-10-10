@@ -7,6 +7,7 @@ import random
 import itertools
 import json
 import os
+import threading
 from functools import lru_cache
 from typing import Optional, Tuple, List, Dict
 
@@ -27,6 +28,14 @@ class StripChat(RoomIdBot):
     # hls.py fail-fast), and broadcasts often drop and come back within a
     # minute: retry 15 s, then every 30 s, while the model stays public.
     drop_retry_sec = 15
+    # getStatus / getStatusBulk / getPlaylistVariants all resolve a missing
+    # room_id themselves, so a boot restore can skip the lookup in __init__.
+    lazy_room_id = True
+    # Bots still without a room_id that one bulk cycle resolves. Each costs a
+    # user-ids lookup plus a one-id models/list call; spreading the first-boot
+    # backlog over a few cycles keeps it from reading as a burst. Resolved ids
+    # are saved to live_models.json, so this only happens once per model.
+    _RESOLVE_PER_CYCLE = 60
 
     _GENDER_MAP = {
         'female': Gender.FEMALE,
@@ -571,8 +580,19 @@ class StripChat(RoomIdBot):
         cache_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'stripchat_mouflon_keys.json')
         if os.path.exists(cache_file):
             try:
-                with open(cache_file, 'r') as f:
-                    cached = json.load(f)
+                with open(cache_file, 'r', encoding='utf-8') as f:
+                    text = f.read()
+                try:
+                    cached = json.loads(text)
+                except json.JSONDecodeError:
+                    # A file two writers clobbered holds one JSON object and
+                    # then the tail of another ("Extra data", upstream #361).
+                    # The first object is intact: keep it, rewrite cleanly.
+                    cached, _ = json.JSONDecoder().raw_decode(text.lstrip())
+                    if isinstance(cached, dict):
+                        for k, v in cached.items():
+                            cls._mouflon_keys.setdefault(k, v)
+                        cls._saveMouflonKeysToCache()
                 if isinstance(cached, dict):
                     for k, v in cached.items():
                         if k not in cls._mouflon_keys:
@@ -580,15 +600,29 @@ class StripChat(RoomIdBot):
             except Exception:
                 pass
 
+    _mouflon_cache_lock = threading.Lock()
+
     @classmethod
     def _saveMouflonKeysToCache(cls):
-        """Save mouflon keys to stripchat_mouflon_keys.json cache file."""
+        """Save mouflon keys to stripchat_mouflon_keys.json cache file.
+
+        Atomic (temp file + os.replace) and serialised. Two capture threads
+        discovering a key at once used to write the file over each other,
+        leaving a second JSON object after the first -- exactly upstream
+        #361's "Error loading mouflon key cache: Extra data: line 1 column
+        41" -- after which the cache never loaded again."""
         cache_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'stripchat_mouflon_keys.json')
-        try:
-            with open(cache_file, 'w') as f:
-                json.dump(cls._mouflon_keys, f, indent=2)
-        except Exception:
-            pass
+        tmp = f"{cache_file}.{os.getpid()}.tmp"
+        with cls._mouflon_cache_lock:
+            try:
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(dict(cls._mouflon_keys), f, indent=2)
+                os.replace(tmp, cache_file)
+            except Exception:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
 
     def getUsernameFromRoomId(self, room_id):
         """Resolve username from StripChat room/user ID."""
@@ -663,36 +697,26 @@ class StripChat(RoomIdBot):
         return mid
 
     def getRoomIdFromUsername(self, username):
-        """Resolve room/user ID from username."""
+        """Resolve the numeric room/model id for a username.
+
+        The user-ids lookup answers this on its own (upstream b99f1c4; the
+        endpoint named in the latest #370 comment): its {"id": N} IS the room
+        id that models/list, the HLS stream path and /v2/models/{N}/cam all
+        key on. This used to make an extra /cam call and read the id back out
+        of it -- but /cam sits behind StripChat's Cloudflare WAF and answers
+        403 from VPN exits, so a correctly resolved id was thrown away and the
+        model kept no room_id. 464 of 765 saved models had none, and each
+        restart re-resolved them one at a time inside the restore.
+        """
+        if (self.room_id and username
+                and username.lower() == (self.username or '').lower()):
+            return self.room_id
         try:
-            mid = self._resolveModelId(self.session, username, self.headers,
-                                       self.logger)
-            if not mid:
-                return None
-            r = self.session.get(
-                f'https://stripchat.com/api/front/v2/models/{mid}/cam',
-                headers=self.headers, bucket='api'
-            )
-            if r.status_code == 200:
-                data = r.json()
-                info = self.normalizeInfo(data)
-                # Try common paths for the user/model ID
-                for path in [['user', 'id'], ['user', 'user', 'id'], ['model', 'id'], ['id']]:
-                    val = self._get_by_path(info, path) if hasattr(self, '_get_by_path') else None
-                    if val is None:
-                        cur = info
-                        for p in path:
-                            if isinstance(cur, dict) and p in cur:
-                                cur = cur[p]
-                            else:
-                                cur = None
-                                break
-                        val = cur
-                    if val is not None:
-                        return str(val)
-        except Exception:
-            pass
-        return None
+            return self._resolveModelId(self.session, username, self.headers,
+                                        self.logger)
+        except Exception as e:
+            self.logger.debug(f'room id lookup failed: {type(e).__name__}: {e}')
+            return None
 
     # Bulk status (upstream PR #371). One request answers up to _LIST_CHUNK
     # models, and -- unlike the per-model /api/front/v2/models/{id}[/cam]
@@ -820,7 +844,18 @@ class StripChat(RoomIdBot):
         # Primary: models/list, _LIST_CHUNK models per request. Anything it
         # can't answer (no room_id yet, or the chunk's request failed) falls
         # through to the per-model probes below.
-        leftover = [s for s in active if not s.room_id]
+        #
+        # Models still without a room_id (a boot restore no longer resolves
+        # them inline) are resolved here, at most _RESOLVE_PER_CYCLE per cycle,
+        # least-recently-tried first, so a backlog of hundreds can't turn into
+        # one burst of user-ids lookups and a model that keeps failing can't
+        # starve the rest. The others wait their turn at NOTRUNNING.
+        no_id = sorted((s for s in active if not s.room_id),
+                       key=lambda s: getattr(s, '_room_id_tried_at', 0.0))
+        leftover = no_id[:cls._RESOLVE_PER_CYCLE]
+        _now = time.monotonic()
+        for s in leftover:
+            s._room_id_tried_at = _now
         with_id = [s for s in active if s.room_id]
         chunks = [with_id[i:i + cls._LIST_CHUNK]
                   for i in range(0, len(with_id), cls._LIST_CHUNK)]
@@ -874,9 +909,11 @@ class StripChat(RoomIdBot):
                 # No log spam: only fires when something is genuinely
                 # broken.
                 # Use the first streamer's logger (they all share the
-                # same handler chain).
+                # same handler chain). `streamers` is a set when it comes
+                # from the LiveManager poller, so no [0] here -- that raised
+                # TypeError and swallowed this very warning.
                 if streamers:
-                    streamers[0].logger.warning(
+                    next(iter(streamers)).logger.warning(
                         f"StripChat bulk: {len(errors)}/{len(active)} "
                         f"per-username probes failed — first error: {errors[0]}"
                     )

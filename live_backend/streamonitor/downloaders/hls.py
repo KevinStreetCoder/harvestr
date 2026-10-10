@@ -20,7 +20,7 @@ except ImportError:
     pass  # File locking not available
 
 from parameters import DEBUG, CONTAINER, FFMPEG_PATH
-from streamonitor.bot import Bot
+from streamonitor.bot import Bot, exc_text
 import requests
 
 # Optional VPN-rotation ride-through (see vpn_rotator.in_grace): during a Mullvad
@@ -554,6 +554,19 @@ def _playlist_has_segments(path: str) -> bool:
         return False
 
 
+def _capture_fail_log(self: Bot, msg: str) -> None:
+    """Log a capture attempt that produced nothing usable.
+
+    WARNING per attempt, ERROR on the attempt that escalates (3rd in a row on
+    the default backoff). These are almost always the model -- the show went
+    private or ended between the playlist fetch and the first segment -- and
+    the run loop's own escalation line is INFO, so a real "ffmpeg never
+    writes" breakage still reaches the ERROR log through this escalation."""
+    _thr = getattr(self, "_dl_fail_threshold", lambda: 3)()
+    (self.logger.error if getattr(self, "_consec_dl_fail", 0) >= _thr - 1
+     else self.logger.warning)(msg)
+
+
 def _format_bytes(size: int) -> str:
     """Convert bytes to human readable format."""
     for unit in ['B', 'KB', 'MB', 'GB', 'TB']:
@@ -637,8 +650,15 @@ def getVideoNativeHLS(self: Bot, url: str, filename: str,  m3u_processor: Option
             if r.status_code != 200:
                 return None, r.status_code
             return r.content.decode("utf-8", errors="ignore"), 200
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout,
+                requests.exceptions.ChunkedEncodingError) as e:
+            # The network, not the stream (reset, timeout, DNS): the run loop
+            # retries. At ERROR, one VPN reconnect put a line per active capture
+            # into the error log (26 at once on 2026-10-10 15:21).
+            self.logger.warning(f"Fetch failed: {exc_text(e)}")
+            return None, 0
         except Exception as e:
-            self.logger.error(f"Fetch failed: {e}")
+            self.logger.error(f"Fetch failed: {exc_text(e)}")
             return None, 0
 
     # Resolve master
@@ -784,7 +804,7 @@ def getVideoNativeHLS(self: Bot, url: str, filename: str,  m3u_processor: Option
 
     # CRITICAL FIX: Wait for valid playlist with segments
     if not writer.wait_ready(timeout=10):
-        self.logger.error("Playlist writer failed to produce valid playlist")
+        _capture_fail_log(self, "Playlist writer failed to produce valid playlist")
         try:
             writer.stop()
         except Exception:
@@ -827,18 +847,13 @@ def getVideoNativeHLS(self: Bot, url: str, filename: str,  m3u_processor: Option
         if not os.path.exists(output_path):
             # Usually a restart right after a capture ended, or the show going
             # private between the playlist fetch and the first segment (43 of 93
-            # recorded fine on the very next try). WARNING per attempt, ERROR on
-            # the attempt that escalates (3rd in a row on the default backoff):
-            # the run loop's own escalation line is INFO, and a real "ffmpeg
-            # never writes" breakage must still reach the ERROR log.
-            _thr = getattr(self, "_dl_fail_threshold", lambda: 3)()
-            (self.logger.error if getattr(self, "_consec_dl_fail", 0) >= _thr - 1
-             else self.logger.warning)("Output file does not exist")
+            # recorded fine on the very next try).
+            _capture_fail_log(self, "Output file does not exist")
             return False
         
         size = os.path.getsize(output_path)
         if size == 0:
-            self.logger.error("Output file is empty")
+            _capture_fail_log(self, "Output file is empty")
             # Same no-delete policy as the rest of the recordings tree.
             from streamonitor.bot import _may_delete
             if _may_delete(output_path, self.logger, "empty capture"):

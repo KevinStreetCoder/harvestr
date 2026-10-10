@@ -296,6 +296,17 @@ def _get_global_http_sem() -> _asyncio.Semaphore:
 
 
 # ---------- Robust request with retries ----------
+# A request that TIMED OUT is retried once, not four times, and the whole retry
+# loop stays inside _RETRY_BUDGET_S (below _run's cap). Each attempt holds one of
+# the 32 global HTTP slots for up to its timeout, so during a network drop five
+# 10-45 s attempts per request kept every slot busy for minutes after the network
+# was back: status checks on every site queued into _run's 120 s cap ("no
+# response within 120s") and active captures stalled (2026-10-10 15:16, 15:46).
+# Fast failures (connection reset, SSL, HTTP/2 stream errors) keep 5 attempts.
+_RETRY_BUDGET_S = 90.0
+_TIMEOUT_ATTEMPTS = 2
+
+
 async def _perform_with_retries(hs: _HostState, method: str, url: str, **kwargs):
     """
     Perform request with retries on transient network errors.
@@ -304,18 +315,32 @@ async def _perform_with_retries(hs: _HostState, method: str, url: str, **kwargs)
     # Ensure reasonable timeout
     if "timeout" not in kwargs:
         kwargs["timeout"] = 30.0
+    base_timeout = kwargs["timeout"]
+    deadline = time.monotonic() + _RETRY_BUDGET_S
 
     last_exc = None
+    attempts = 0
+    timeouts = 0
     for attempt in range(5):  # 1 initial + 4 retries for extra resilience on HTTP/2
+        remaining = deadline - time.monotonic()
+        if attempt > 0 and remaining < 1.0:
+            break
+        if isinstance(base_timeout, (int, float)):
+            kwargs["timeout"] = max(1.0, min(float(base_timeout), remaining))
         try:
             if attempt > 0:
                 await hs._reset_session()
                 await asyncio.sleep(0.1)
+            attempts += 1
             # Process-wide concurrency cap (see _get_global_http_sem above)
             async with _get_global_http_sem():
                 return await hs.sess.request(method, url, **kwargs)
         except (CurlSSLError, CurlConnectionError, CurlTimeout, CurlRequestError, CurlHTTPError) as e:
             last_exc = e
+            if isinstance(e, CurlTimeout):
+                timeouts += 1
+                if timeouts >= _TIMEOUT_ATTEMPTS:
+                    break
             error_str = str(e).lower()
             
             # Check if this is an HTTP/2 stream error (error 92)
@@ -347,22 +372,25 @@ async def _perform_with_retries(hs: _HostState, method: str, url: str, **kwargs)
     
     # Exhausted retries
     if hs.logger:
-        _log_exhausted(hs, last_exc)
+        _log_exhausted(hs, last_exc, attempts)
     raise last_exc
 
 
 # Repeated retry-exhaustion is one FACT (this endpoint is unreachable), not N
 # events. A single model whose CDN host was timing out produced 30 of the 53
 # errors in one session — enough to bury every other failure in the dashboard's
-# event feed. Log the first at ERROR, then stay quiet and re-state periodically
-# with a count, so a persistent problem is still visible but not deafening.
+# event feed. Log the first, then stay quiet and re-state periodically with a
+# count, so a persistent problem is still visible but not deafening.
+# The first is a WARNING: one network drop gave up on every active capture at
+# once and filled the error log with a blip they all recovered from. Only an
+# endpoint still failing at the re-statement (5 min on) is logged as an ERROR.
 _EXHAUST_RESTATE_SEC = 300.0
 # key -> [suppressed_since_last_log, last_logged_monotonic]
 _exhausted: Dict[str, list] = {}
 _exhausted_lock = threading.Lock()
 
 
-def _log_exhausted(hs, last_exc) -> None:
+def _log_exhausted(hs, last_exc, attempts: int = 5) -> None:
     key = f"{hs.bot_id}|{hs.domain}"
     now = time.monotonic()
     with _exhausted_lock:
@@ -381,14 +409,15 @@ def _log_exhausted(hs, last_exc) -> None:
 
     label = f"{hs.bot_id} [{hs.domain}/{hs.profile}]"
     reason = type(last_exc).__name__
+    tries = f"{attempts} attempt{'' if attempts == 1 else 's'}"
     if first is True:
-        hs.logger.error(f"{label} Failed after 5 attempts: {reason}")
+        hs.logger.warning(f"{label} Failed after {tries}: {reason}")
     elif first is False:
         hs.logger.error(
             f"{label} still failing: {reason} "
             f"({suppressed} more in the last {int(_EXHAUST_RESTATE_SEC // 60)}m)")
     else:
-        hs.logger.debug(f"{label} Failed after 5 attempts: {reason}")
+        hs.logger.debug(f"{label} Failed after {tries}: {reason}")
 
 
 def reset_exhausted(bot_id: str = "") -> None:

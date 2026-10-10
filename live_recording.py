@@ -624,18 +624,35 @@ class LiveManager:
         off its OWN copy, so without this the dict key, the UI label and
         live_models.json all keep the dead name — and on the next restart we'd
         re-create the bot under a username that 404s forever.
+
+        A change of letter case only (BongaCams adopts the site's casing, e.g.
+        twosometreasure -> TwosomeTreasure) keeps the same key, so the casing is
+        updated in place. The duplicate check below used to match the model's
+        own key and remove the very model it was looking at (6 BongaCams models
+        added on 2026-10-10 vanished from the list that way).
+
+        When the new name is already tracked under its own entry, the stale
+        entry's bot is stopped as well as dropped. Left running, it went on
+        recording the same stream as the tracked entry until the next restart.
         """
         renamed: List[Tuple[str, str, str]] = []      # (old_key, new_key, new_user)
+        recased: List[Tuple[str, str, str]] = []      # (old_user, new_user, site)
+        dropped: List[Any] = []                       # bots of removed duplicates
         with self._lock:
             for key, rm in list(self._models.items()):
                 cur = (getattr(rm.bot, "username", "") or "").strip()
                 if not cur or cur == rm.username:
                     continue
                 new_key = self.key_of(cur, rm.site)
+                if new_key == key:
+                    recased.append((rm.username, cur, rm.site))
+                    rm.username = cur
+                    continue
                 if new_key in self._models:
                     # The new name is already tracked separately — drop the
                     # stale duplicate rather than clobbering the live entry.
                     self._models.pop(key, None)
+                    dropped.append(rm.bot)
                     log.info(f"[live] {rm.username} -> {cur} [{rm.site}] already "
                              f"tracked; removed the duplicate old entry")
                     renamed.append((key, new_key, cur))
@@ -644,11 +661,22 @@ class LiveManager:
                 rm.username = cur
                 self._models[new_key] = rm
                 renamed.append((key, new_key, cur))
+        # Outside the lock: stop() waits for the bot's ffmpeg to wind down.
+        for bot in dropped:
+            try:
+                if getattr(bot, "running", False):
+                    bot.stop(thread_too=True)
+            except Exception as e:
+                log.debug(f"[live] stop duplicate bot "
+                          f"{getattr(bot, 'username', '?')}: {type(e).__name__}: {e}")
         for old_key, new_key, _ in renamed:
             log.info(f"[live] model renamed: {old_key} -> {new_key}")
-        if renamed:
+        for old_user, new_user, site in recased:
+            log.info(f"[live] {old_user} -> {new_user} [{site}]: same model, "
+                     f"name casing updated")
+        if renamed or recased:
             self._save()
-        return len(renamed)
+        return len(renamed) + len(recased)
 
     def _sync_room_ids(self) -> int:
         """Persist room ids the bots resolved at runtime.

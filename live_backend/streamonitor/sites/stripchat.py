@@ -14,7 +14,7 @@ from typing import Optional, Tuple, List, Dict
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from streamonitor.bot import RoomIdBot
+from streamonitor.bot import RoomIdBot, is_network_error
 from streamonitor.downloaders.hls import getVideoNativeHLS
 from streamonitor.enums import Status, Gender
 from streamonitor.utils.CloudflareDetection import looks_like_cf_html, looks_like_cf_block
@@ -727,25 +727,33 @@ class StripChat(RoomIdBot):
     _LIST_CHUNK = 50
 
     @classmethod
-    def _fetchModelsList(cls, session, headers, ids, logger=None):
+    def _fetchModelsList(cls, session, headers, ids, logger=None, failures=None):
         """{model_id: entry} for up to _LIST_CHUNK ids, or None if the call failed.
 
-        Ids the endpoint doesn't return are simply absent from the dict.
+        Ids the endpoint doesn't return are simply absent from the dict. When
+        the call fails and `failures` is a list, "net" (no response: DNS,
+        timeout, reset) or "http" (an answer, but not a usable one) is appended.
         """
         q = '&'.join(f'modelIds[]={i}' for i in ids)
         try:
             r = session.get(f'{cls._LIST_URL}?{q}', headers=headers, bucket='api')
         except Exception as e:
+            if failures is not None:
+                failures.append("net" if is_network_error(e) else "error")
             if logger:
                 logger.debug(f'models/list failed: {type(e).__name__}: {e}')
             return None
         if r.status_code != 200:
+            if failures is not None:
+                failures.append("http")
             if logger:
                 logger.debug(f'models/list HTTP {r.status_code}')
             return None
         try:
             models = (r.json() or {}).get('models') or []
         except Exception:
+            if failures is not None:
+                failures.append("http")
             return None
         return {str(m['id']): m for m in models if isinstance(m, dict) and m.get('id')}
 
@@ -862,24 +870,43 @@ class StripChat(RoomIdBot):
 
         def _poll_chunk(chunk):
             head = chunk[0]
+            fails = []
             found = cls._fetchModelsList(head.session, head.headers,
-                                         [s.room_id for s in chunk], head.logger)
+                                         [s.room_id for s in chunk], head.logger,
+                                         fails)
             if found is None:
-                return chunk
+                return chunk, (fails[0] if fails else "http")
             for s in chunk:
                 try:
                     s.setStatus(s._statusFromListEntry(found.get(str(s.room_id))))
                 except Exception as e:
                     s.logger.debug(f"list status apply failed: {type(e).__name__}: {e}")
-            return []
+            return [], None
 
         # A few chunks at once. Each request took 5-15 s, so 16 chunks in a row
         # stretched the SC status cycle to ~3 min and a show going public was
         # picked up that late. Every chunk goes through a different bot's session.
         if chunks:
+            ok_chunks = 0
+            net_failed = []
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix='sc-list') as pool:
-                for failed in pool.map(_poll_chunk, chunks):
-                    leftover.extend(failed)
+                for failed, why in pool.map(_poll_chunk, chunks):
+                    if not failed:
+                        ok_chunks += 1
+                    elif why == "net":
+                        net_failed.extend(failed)
+                    else:
+                        leftover.extend(failed)
+            if net_failed and not ok_chunks:
+                # Every chunk failed and the network is why (DNS, timeout,
+                # reset): the per-model probes below go to the same host and
+                # would only multiply the failures -- about 1,000 of them per
+                # cycle during the 2026-10-10/11 night outage. Mark everyone
+                # rate-limited; the bulk poller backs off until it answers.
+                for s in net_failed + leftover:
+                    s.setStatus(Status.RATELIMIT)
+                return
+            leftover.extend(net_failed)
         active = leftover
         if not active:
             return

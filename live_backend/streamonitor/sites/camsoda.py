@@ -237,6 +237,8 @@ class CamSoda(Bot):
     API_BASE: str = "https://www.camsoda.com/api/v1/chat/react"
 
     bulk_update: bool = True  # Use bulk status manager instead of per-bot polling
+    # getStatusBulk stops a pass after this many network failures in a row.
+    _NET_ABORT_AFTER: int = 3
 
     def __init__(self, username: str) -> None:
         super().__init__(username)
@@ -317,10 +319,19 @@ class CamSoda(Bot):
 
         headers = cls.headers
         consecutive_429 = 0
+        consecutive_net = 0
+        pending = [s for s in streamers if s.running]
 
-        for streamer in streamers:
-            if not streamer.running:
-                continue
+        for i, streamer in enumerate(pending):
+            # Several network failures in a row (DNS, timeout, reset) mean the
+            # network is down, not these models: stop this pass, mark the rest
+            # rate-limited and let the bulk poller back off. Polling all ~100
+            # models on, each failing after five attempts, kept this loop
+            # failing every few seconds all through the 2026-10-10/11 outage.
+            if consecutive_net >= cls._NET_ABORT_AFTER:
+                for rest in pending[i:]:
+                    rest.setStatus(Status.RATELIMIT)
+                break
 
             # If we're getting hammered with 429s, back off harder
             if consecutive_429 >= 3:
@@ -335,6 +346,7 @@ class CamSoda(Bot):
                     bucket='status'
                 )
 
+                consecutive_net = 0
                 if r.status_code in (403, 429):
                     consecutive_429 += 1
                     streamer.setStatus(Status.RATELIMIT)
@@ -377,6 +389,7 @@ class CamSoda(Bot):
                 # is transient, not a broken model: RATELIMIT, like the
                 # per-bot path. Only anything else is an ERROR.
                 if is_network_error(e):
+                    consecutive_net += 1
                     streamer.logger.debug(f"status poll failed: {exc_text(e)}")
                     streamer.setStatus(Status.RATELIMIT)
                 else:

@@ -6,6 +6,7 @@
 import time
 import random
 import asyncio
+import logging
 import threading
 import concurrent.futures
 from typing import Dict, List, Optional, Union
@@ -334,7 +335,9 @@ async def _perform_with_retries(hs: _HostState, method: str, url: str, **kwargs)
             attempts += 1
             # Process-wide concurrency cap (see _get_global_http_sem above)
             async with _get_global_http_sem():
-                return await hs.sess.request(method, url, **kwargs)
+                r = await hs.sess.request(method, url, **kwargs)
+            _fleet_note_success()     # any answer means the network is back
+            return r
         except (CurlSSLError, CurlConnectionError, CurlTimeout, CurlRequestError, CurlHTTPError) as e:
             last_exc = e
             if isinstance(e, CurlTimeout):
@@ -389,10 +392,69 @@ _EXHAUST_RESTATE_SEC = 300.0
 _exhausted: Dict[str, list] = {}
 _exhausted_lock = threading.Lock()
 
+# The same failure on several hosts at once is the NETWORK, not those hosts.
+# During the 3.5 h DNS outage of 2026-10-10/11 every polling bot re-stated its
+# own "still failing: DNSError" every 5 min: 8,400 ERROR lines for one fact.
+# Once one failure type has hit _FLEET_HOSTS different hosts within the
+# re-statement window, the per-bot lines drop to DEBUG and ONE line describes
+# the outage instead: a WARNING when it starts, an ERROR every 5 min while it
+# lasts, and a WARNING when requests succeed again.
+_FLEET_HOSTS = 3
+_FLEET_CLEAR_SEC = 60.0      # quiet this long after a success before "cleared"
+_fleet_hosts: Dict[str, Dict[str, float]] = {}   # reason -> {host: last failure}
+_fleet_bots: Dict[str, Dict[str, float]] = {}    # reason -> {bot|host: last failure}
+_fleet_logged: Dict[str, float] = {}             # reason -> last outage line
+_fleet_last_fail = 0.0
+_netlog = logging.getLogger("streamonitor.network")
+
+
+def _fleet_note_failure(hs, reason: str, now: float):
+    """Record one exhausted request; return (widespread, line, level) with the
+    outage line to log, if one is due. Caller holds _exhausted_lock."""
+    global _fleet_last_fail
+    _fleet_last_fail = now
+    hosts = _fleet_hosts.setdefault(reason, {})
+    bots = _fleet_bots.setdefault(reason, {})
+    hosts[hs.domain] = now
+    bots[f"{hs.bot_id}|{hs.domain}"] = now
+    for d in (hosts, bots):
+        for k in [k for k, t in d.items() if now - t > _EXHAUST_RESTATE_SEC]:
+            del d[k]
+    if len(hosts) < _FLEET_HOSTS:
+        return False, None, None
+    last = _fleet_logged.get(reason)
+    if last is not None and now - last < _EXHAUST_RESTATE_SEC:
+        return True, None, None
+    _fleet_logged[reason] = now
+    sample = ", ".join(sorted(hosts)[:4]) + (", ..." if len(hosts) > 4 else "")
+    if last is None:
+        return True, (f"Network problem: {reason} from {len(hosts)} hosts for "
+                      f"{len(bots)} model(s) ({sample}); per-model messages are "
+                      f"suppressed until it clears"), logging.WARNING
+    return True, (f"Network problem continues: {reason} from {len(hosts)} hosts for "
+                  f"{len(bots)} model(s) in the last "
+                  f"{int(_EXHAUST_RESTATE_SEC // 60)}m ({sample})"), logging.ERROR
+
+
+def _fleet_note_success() -> None:
+    """A request succeeded: close an open outage once failures have stopped."""
+    if not _fleet_logged:                     # the common case, no lock
+        return
+    now = time.monotonic()
+    with _exhausted_lock:
+        if not _fleet_logged or now - _fleet_last_fail < _FLEET_CLEAR_SEC:
+            return
+        reasons = ", ".join(sorted(_fleet_logged))
+        _fleet_logged.clear()
+        _fleet_hosts.clear()
+        _fleet_bots.clear()
+    _netlog.warning(f"Network problem cleared ({reasons}): requests are succeeding again")
+
 
 def _log_exhausted(hs, last_exc, attempts: int = 5) -> None:
     key = f"{hs.bot_id}|{hs.domain}"
     now = time.monotonic()
+    reason = type(last_exc).__name__
     with _exhausted_lock:
         entry = _exhausted.get(key)
         if entry is None:
@@ -406,10 +468,15 @@ def _log_exhausted(hs, last_exc, attempts: int = 5) -> None:
         else:
             entry[0] += 1
             first, suppressed = None, 0
+        widespread, fleet_line, fleet_level = _fleet_note_failure(hs, reason, now)
 
     label = f"{hs.bot_id} [{hs.domain}/{hs.profile}]"
-    reason = type(last_exc).__name__
     tries = f"{attempts} attempt{'' if attempts == 1 else 's'}"
+    if widespread:
+        if fleet_line:
+            _netlog.log(fleet_level, fleet_line)
+        hs.logger.debug(f"{label} Failed after {tries}: {reason} (network problem)")
+        return
     if first is True:
         hs.logger.warning(f"{label} Failed after {tries}: {reason}")
     elif first is False:
@@ -422,9 +489,14 @@ def _log_exhausted(hs, last_exc, attempts: int = 5) -> None:
 
 def reset_exhausted(bot_id: str = "") -> None:
     """Clear suppression state (all, or one bot) after a successful request."""
+    global _fleet_last_fail
     with _exhausted_lock:
         if not bot_id:
             _exhausted.clear()
+            _fleet_hosts.clear()
+            _fleet_bots.clear()
+            _fleet_logged.clear()
+            _fleet_last_fail = 0.0
         else:
             for k in [k for k in _exhausted if k.startswith(f"{bot_id}|")]:
                 _exhausted.pop(k, None)

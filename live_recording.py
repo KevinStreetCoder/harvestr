@@ -297,6 +297,43 @@ def status_ui(status_name: str) -> Tuple[str, str]:
 _CAMSMUT_CONFIG_DEFAULT = _HERE.parent / "camsmut" / "camsmut_config.json"
 
 
+# Bulk status poller cadence: every 10 s normally; doubling up to 2 min while a
+# site doesn't answer (see _poll_site).
+_BULK_INTERVAL_S = 10
+_BULK_MAX_BACKOFF_S = 120
+
+
+def _site_unreachable(polled) -> bool:
+    """True when (nearly) every model a bulk pass polled came back RATELIMIT.
+
+    Network failures (DNS, timeouts, resets) and site-wide blocks are reported
+    per model as RATELIMIT, so a pass where almost all of them are means the
+    network or the site's API is down, not that individual models are. A few
+    models is too small a sample to say that."""
+    if len(polled) < 3:
+        return False
+    limited = sum(1 for b in polled if getattr(b, "sc", None) == Status.RATELIMIT)
+    return limited >= 0.9 * len(polled)
+
+
+def _next_bulk_delay(delay: float, failed: bool):
+    """(next sleep, log line or None) for a bulk poller after one pass.
+
+    Backs off while the site or the network doesn't answer -- the fixed 10 s
+    cycle kept hammering a dead connection through the whole 3.5 h DNS outage
+    of 2026-10-10/11 -- and returns to 10 s on the first pass that gets
+    answers."""
+    if failed:
+        note = None
+        if delay == _BULK_INTERVAL_S:
+            note = (f"status checks are failing (network down?); slowing down "
+                    f"to at most one every {_BULK_MAX_BACKOFF_S}s until it answers")
+        return min(delay * 2, _BULK_MAX_BACKOFF_S), note
+    if delay != _BULK_INTERVAL_S:
+        return _BULK_INTERVAL_S, "status checks answering again"
+    return _BULK_INTERVAL_S, None
+
+
 def _camsmut_config_path() -> Optional[Path]:
     """Locate the camsmut downloader's config file. Env var wins."""
     override = os.environ.get("HARVESTR_CAMSMUT_CONFIG", "").strip()
@@ -777,15 +814,21 @@ class LiveManager:
         # public was noticed that late.
         def _poll_site(cls) -> None:
             name = getattr(cls, "site", cls.__name__)
+            delay = _BULK_INTERVAL_S
             while True:
+                failed = False
                 try:
                     with self._lock:
                         bots = {rm.bot for rm in self._models.values()
                                 if rm.bot.__class__ is cls
                                 and getattr(rm.bot, "running", False)}
                     if bots:
+                        polled = [b for b in bots
+                                  if getattr(b, "sc", None) != Status.PUBLIC]
                         cls.getStatusBulk(bots)
+                        failed = _site_unreachable(polled)
                 except Exception as e:
+                    failed = True
                     # A crashing bulk poll leaves that whole site without
                     # status updates, so it must be visible -- but once per
                     # 10 min, not every 10 s cycle.
@@ -796,7 +839,10 @@ class LiveManager:
                                     f"{type(e).__name__}: {e}")
                     else:
                         log.debug(f"[live] bulk poll {name}: {type(e).__name__}: {e}")
-                _time.sleep(10)
+                delay, note = _next_bulk_delay(delay, failed)
+                if note:
+                    log.warning(f"[live] {name}: {note}")
+                _time.sleep(delay)
 
         _last_err: Dict[str, float] = {}
 

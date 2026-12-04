@@ -15,5 +15,6 @@ from .sexchathu import SexChatHU
 from .streamate import StreaMate
 from .stripchat import StripChat
 from .stripchat_vr import StripChatVR
+from .swag_live import SwagLive
 from .tango import Tango
 from .xlovecam import XLoveCam

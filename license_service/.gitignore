@@ -1,0 +1,7 @@
+# Runtime artifacts for the license service — never commit.
+# The signing PRIVATE key and the metering DB are generated at runtime.
+.license_service/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+service_ed25519.key

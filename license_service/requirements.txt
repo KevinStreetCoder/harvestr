@@ -1,0 +1,10 @@
+# License/metering service (deployed separately from the recorder app).
+# Install into the service's own virtualenv:  pip install -r requirements.txt
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+cryptography>=42.0
+
+# Tests (both the service and the trove_license app module):
+pytest>=8.0
+httpx>=0.27   # used by fastapi.testclient

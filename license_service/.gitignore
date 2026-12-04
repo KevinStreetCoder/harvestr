@@ -1,0 +1,5 @@
+# Runtime artifacts for the license service — never commit.
+# The signing PRIVATE key and secrets are generated/supplied at runtime.
+.license_service/
+service_ed25519.key
+.env

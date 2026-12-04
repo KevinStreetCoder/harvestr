@@ -1,0 +1,11 @@
+# License/metering service — RUNTIME deps (installed into the Docker image and
+# any prod venv).  Deployed separately from the recorder.
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+cryptography>=42.0
+
+# PostgreSQL store + migrations.
+SQLAlchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.1

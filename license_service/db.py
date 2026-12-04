@@ -1,0 +1,84 @@
+"""Database schema + engine (PostgreSQL via SQLAlchemy Core).
+
+The metering store is PostgreSQL in every environment (dev, test, prod) so there
+is a single code path and the Alembic migrations are authoritative. SQLAlchemy
+Core (not the ORM) keeps the queries explicit and the rows plain.
+
+Zero-PII (spec §5, §9.1): the columns hold an opaque ``account_id``, the random
+Ed25519 ``public_key``, the tier/entitlement fields, a salted
+``machine_fingerprint`` hash, and session *timestamps*. Nothing identifies a
+person.
+
+The same ``MetaData`` object is imported by Alembic's ``env.py`` so migrations
+and the app never drift.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    Index,
+    MetaData,
+    String,
+    Table,
+    Text,
+    create_engine,
+)
+from sqlalchemy.engine import Engine
+
+metadata = MetaData()
+
+accounts = Table(
+    "accounts",
+    metadata,
+    Column("account_id", String(32), primary_key=True),
+    Column("public_key", Text, nullable=False),
+    Column("tier", String(16), nullable=False, server_default="free"),
+    Column("paid_expiry", BigInteger, nullable=True),  # epoch secs; NULL for free
+    Column("activation_id", Text, nullable=True),
+    Column("machine_fingerprint", Text, nullable=True),  # salted hash
+    Column("created_at", BigInteger, nullable=False),
+    Column("last_seen", BigInteger, nullable=False),
+)
+
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("session_id", String(64), primary_key=True),  # opaque, server-issued
+    Column("account_id", String(32), nullable=False),
+    Column("started_at", BigInteger, nullable=False),
+    Column("last_heartbeat", BigInteger, nullable=False),
+    Column("ended_at", BigInteger, nullable=True),  # NULL == still open
+    Column("stop_reason", Text, nullable=True),
+    Index("idx_sessions_acct_started", "account_id", "started_at"),
+)
+
+
+def make_engine(
+    url: str,
+    *,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+    pool_recycle: int = 1800,
+    echo: bool = False,
+) -> Engine:
+    """Create a pooled SQLAlchemy engine.
+
+    ``pool_pre_ping`` makes the pool resilient to Postgres dropping idle
+    connections (common behind pgbouncer / container restarts).
+    """
+    return create_engine(
+        url,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_recycle=pool_recycle,
+        pool_pre_ping=True,
+        future=True,
+        echo=echo,
+    )
+
+
+def create_all(engine: Engine) -> None:
+    """Create tables directly (used by tests; prod uses Alembic migrations)."""
+    metadata.create_all(engine)

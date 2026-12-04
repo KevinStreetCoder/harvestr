@@ -8,6 +8,11 @@ rich>=13.7.0
 # Web UI
 flask>=3.0.0
 
+# Licensing (local anonymous-account module: trove_license/).
+# The cloud license/metering service has its own deps in
+# license_service/requirements.txt.
+cryptography>=42.0   # Ed25519 account keys + entitlement-token verification
+
 # Optional (system binaries, install separately):
 # - aria2c        → winget install aria2.aria2        (16x parallel MP4 downloads)
 # - ffmpeg        → https://www.gyan.dev/ffmpeg/builds/ (HLS / DASH / m3u8)

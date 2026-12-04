@@ -1,0 +1,12 @@
+# Fetched at build time from official upstreams — never commit large binaries.
+bin/
+*.exe
+*.zip
+
+# PyInstaller output (also covered by the repo-root .gitignore).
+build/
+dist/
+
+# Optional signing / icon / version artifacts that may hold local paths.
+*.pfx
+*.p12

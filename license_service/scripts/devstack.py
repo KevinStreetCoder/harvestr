@@ -52,6 +52,12 @@ DB_NAME = "trove"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVICE_DIR = REPO_ROOT / "license_service"
+# Run as a script, sys.path[0] is this script's own dir, so `import
+# license_service` (e.g. in serve(), to mint the signing key) would fail with
+# ModuleNotFoundError. Put the repo root on the path for this process too; the
+# uvicorn subprocess already gets it via PYTHONPATH.
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 REQS_DEV = SERVICE_DIR / "requirements-dev.txt"
 
 

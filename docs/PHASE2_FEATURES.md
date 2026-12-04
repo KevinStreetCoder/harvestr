@@ -8,6 +8,19 @@
 
 ---
 
+## 0.1 Decisions locked (2026-12-04, owner)
+
+- **Q1 — private capture is cleared.** Capturing a private/paid show is legal
+  **when the user has paid for / has legitimate access to it**, and this framing
+  has been reviewed with counsel. Feature A proceeds on that basis. The per-site
+  flows still carry the platform-ToS caveat and stay best-effort (DRM risk).
+- **Q3 — vault key = the BIP39 recovery phrase** (one root secret; §4.1). The
+  dashboard lock is a separate in-memory gate, not a second encryption root.
+
+Q2 and Q4–Q7 (§8) remain open.
+
+---
+
 ## 0. What this covers
 
 The owner asked for the next phase to be *researched and designed before building*:
@@ -382,7 +395,8 @@ something Trove builds), and no access it wasn't granted.
 `trove_sessions/vault.py` — one encrypted file at `%APPDATA%\Trove\vault.enc`
 (override `TROVE_STATE_DIR`, as Phase 1 does for `account.json`):
 
-- **Encryption key derived from the BIP39 recovery phrase** that Phase 1 already
+- **Encryption key derived from the BIP39 recovery phrase** (**DECIDED** — owner,
+  2026-12-04; Q3) that Phase 1 already
   generates as "the single root secret" (`trove_license/mnemonic.py`,
   `account.py`). Derive a vault key via HKDF from the account seed (a distinct
   info-label from any signing use). This gives **one root secret** for the whole
@@ -589,18 +603,17 @@ behind a default-off flag until proven (the project's established pattern — e.
 
 ## 8. Open questions for the owner (please answer before P2.1)
 
-1. **Private-capture scope & legal posture.** Spec §1.4 requires legal review
-   before launch. Are we comfortable *designing and shipping* per-site private
-   capture now (behind opt-in flags + ToS notices), with the understanding it's
-   best-effort and DRM-threatened — or hold private capture until counsel signs off
-   on the "user's own paid access" framing per jurisdiction?
+1. ~~**Private-capture scope & legal posture.**~~ **RESOLVED (owner, 2026-12-04):**
+   private capture is legal **when the user has paid for / has legitimate access**,
+   cleared with counsel. Feature A proceeds on that basis, behind opt-in flags + the
+   per-site ToS caveat, framed best-effort (DRM-threatened).
 2. **Consent/attestation UX.** Is a one-time per-site "I have legitimate paid access
    and accept this may violate the platform's ToS" acknowledgement the right bar,
    or do you want it per-model / per-capture?
-3. **Vault key = recovery phrase.** OK to derive the vault key from the Phase-1
-   BIP39 phrase (one root secret; lose the phrase = lose the vault), or do you want
-   a **separate** vault passphrase (two secrets, but the vault survives an account
-   reset)?
+3. ~~**Vault key = recovery phrase.**~~ **RESOLVED (owner, 2026-12-04):** derive the
+   vault key from the Phase-1 BIP39 phrase (one root secret; lose the phrase = lose
+   the vault). The dashboard lock is a separate in-memory gate, not a second
+   encryption root.
 4. **Browser cookie import dependency.** Acceptable to bundle `browser_cookie3`
    (reads local browser SQLite) for one-click import, or keep it to paste-cookies.txt
    + manual only (fewer deps, less "reads my browser" optics)?

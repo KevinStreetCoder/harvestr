@@ -42,7 +42,14 @@ CONFIG_PATH = SCRIPT_DIR / "config.json"
 DOWNLOADS_DIR = SCRIPT_DIR / "downloads"
 HISTORY_PATH = DOWNLOADS_DIR / "history.json"
 FAILED_PATH = DOWNLOADS_DIR / "failed.json"
-LOG_PATH = DOWNLOADS_DIR / "universal.log"
+# HARVESTR_LOG_DIR relocates the log directory (upstream feature request
+# lossless1024/StreaMonitor#294). Unset = alongside downloads/, as before.
+LOG_DIR = Path(os.environ["HARVESTR_LOG_DIR"]) if os.environ.get("HARVESTR_LOG_DIR") else DOWNLOADS_DIR
+try:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    LOG_DIR = DOWNLOADS_DIR  # bad HARVESTR_LOG_DIR -> fall back, never crash boot
+LOG_PATH = LOG_DIR / "universal.log"
 # Network settings (both gitignored — hold proxy credentials / rotation config):
 SITE_PROXIES_PATH = SCRIPT_DIR / "site_proxies.json"
 VPN_CONFIG_PATH = SCRIPT_DIR / "vpn_config.json"

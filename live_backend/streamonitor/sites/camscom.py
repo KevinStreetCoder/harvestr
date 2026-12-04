@@ -22,7 +22,7 @@ class CamsCom(Bot):
 
     def getVideoUrl(self) -> str:
         """Get the video stream URL."""
-        return f'https://camscdn.cams.com/camscdn/cdn-{self.username.lower()}.m3u8'
+        return f'https://camshls.cams.com/cdn-{self.username.lower()}.m3u8'
 
     def getStatus(self) -> Status:
         """Check the current status of the stream."""

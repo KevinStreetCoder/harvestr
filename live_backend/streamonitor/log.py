@@ -70,7 +70,11 @@ def _streamonitor_file_handler(level):
     with _SM_FH_LOCK:
         if _SM_FH is None:
             import os
-            log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'logs')
+            # HARVESTR_LOG_DIR lets you relocate the log directory (upstream
+            # feature request lossless1024/StreaMonitor#294). Unset = the
+            # historical default next to the package.
+            log_dir = os.environ.get('HARVESTR_LOG_DIR') or \
+                os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'logs')
             os.makedirs(log_dir, exist_ok=True)
             h = logging.FileHandler(os.path.join(log_dir, 'streamonitor.log'), encoding='utf-8')
             h.setFormatter(_PlainFormatter('%(asctime)s - %(levelname)-8s - %(name)s: %(message)s'))

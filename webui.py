@@ -32,6 +32,29 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+# ---------------------------------------------------------------------------
+# Windows: never pop a console window. pythonw.exe has no console, so EVERY
+# child console process (ffmpeg, ffprobe, aria2c, pg_ctl, git, ...) spawned
+# without CREATE_NO_WINDOW makes Windows allocate a fresh VISIBLE terminal.
+# With the fleet's captures plus the Library's per-recording ffprobe duration
+# probes, that became a storm of popup terminals. Patch subprocess.Popen once
+# so the flag is forced process-wide -- this covers subprocess.run/call/
+# check_output/Popen in this file AND every imported module (the downloaders,
+# video_repair, progress_tracker, ...), without hunting down each spawn site.
+if os.name == "nt":
+    _CNW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    _EXCL = (_CNW | getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+             | getattr(subprocess, "DETACHED_PROCESS", 0))
+    _orig_popen_init = subprocess.Popen.__init__
+
+    def _popen_no_window(self, *args, **kwargs):
+        cf = kwargs.get("creationflags", 0)
+        if not (cf & _EXCL):
+            kwargs["creationflags"] = cf | _CNW
+        _orig_popen_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = _popen_no_window
+
 try:
     from flask import Flask, jsonify, make_response, render_template_string, request, send_file
 except ImportError:

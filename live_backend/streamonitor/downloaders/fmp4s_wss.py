@@ -289,7 +289,10 @@ def getVideoWSSVR(self: 'Bot', url: str, filename: str) -> bool:
                 cmd,
                 stdout=stdout_log,
                 stderr=stderr_log,
-                timeout=300  # 5 minute timeout for post-processing
+                timeout=300,  # 5 minute timeout for post-processing
+                # No visible console on Windows: pythonw has no console, so
+                # without this each post-process ffmpeg pops a terminal window.
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
             )
             
             # Check result

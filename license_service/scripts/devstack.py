@@ -96,6 +96,11 @@ def db_url(driver: bool = True) -> str:
 
 def run(cmd, **kw):
     print("  $ " + " ".join(str(c) for c in cmd))
+    # No popup console windows on Windows: pg_ctl/initdb/postgres/uvicorn are
+    # console apps, and launched from a windowless parent each would flash a
+    # terminal. CREATE_NO_WINDOW suppresses that for every spawn routed here.
+    if os.name == "nt":
+        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
     return subprocess.run(cmd, **kw)
 
 
@@ -171,7 +176,8 @@ def init_cluster(p: dict) -> None:
 
 def is_running(p: dict) -> bool:
     r = subprocess.run([exe(p["bin"], "pg_ctl"), "-D", str(p["data"]), "status"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return r.returncode == 0
 
 

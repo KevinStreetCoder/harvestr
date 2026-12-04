@@ -200,7 +200,8 @@ def _ivpn_status() -> Optional[dict]:
         if not cli:
             return None
         out = subprocess.run([cli, "status"], capture_output=True, text=True,
-                             timeout=15).stdout or ""
+                             timeout=15,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ""
         st = _re.search(r"^VPN\s*:\s*(\w+)", out, _re.M)
         if not st:
             return None
@@ -226,7 +227,8 @@ def _run(args: List[str], timeout: int = 30):
     if not cli:
         return None
     try:
-        return subprocess.run([cli, *args], capture_output=True, text=True, timeout=timeout)
+        return subprocess.run([cli, *args], capture_output=True, text=True, timeout=timeout,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except Exception:
         return None
 

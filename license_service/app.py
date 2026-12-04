@@ -40,6 +40,7 @@ from .models import (
     PublicKeyResp,
     SessionStartResp,
 )
+from .ratelimit import SlidingWindowLimiter
 from .store import Store
 from .web import STATIC_DIR, pages
 
@@ -86,11 +87,33 @@ def create_app(
     app.state.store = db
     app.state.now_fn = now_fn
     app.state.vouchers = _accepted_vouchers()
+    # In-memory rate limiters (high-load / abuse protection, spec §9.1). Keyed by
+    # client IP (transient) and by account id; nothing persisted or logged.
+    ip_limiter = SlidingWindowLimiter(cfg.rl_ip_max, cfg.rl_ip_window, now_fn=now_fn)
+    account_limiter = SlidingWindowLimiter(cfg.rl_account_max, cfg.rl_account_window, now_fn=now_fn)
+    app.state.ip_limiter = ip_limiter
+    app.state.account_limiter = account_limiter
+
+    def _client_ip(request: Request) -> str:
+        fwd = request.headers.get("x-forwarded-for", "")
+        if fwd:
+            return fwd.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
 
     @app.middleware("http")
     async def _log_requests(request: Request, call_next):
         import time as _t
 
+        # Per-IP flood protection (skip static assets + health probes).
+        path = request.url.path
+        if not (path.startswith("/static") or path == "/healthz"):
+            allowed, retry = ip_limiter.hit(f"ip:{_client_ip(request)}")
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"error": "rate_limited", "reason": "ip_rate_limited"},
+                    headers={"Retry-After": str(retry)},
+                )
         start = _t.perf_counter()
         response = await call_next(request)
         # Zero-PII: log method/path/status/timing only -- never bodies/headers.
@@ -121,6 +144,15 @@ def create_app(
         except auth.AuthError as exc:
             return None, None, JSONResponse(
                 status_code=401, content={"error": "unauthorized", "reason": exc.reason}
+            )
+        # Per-account rate limit (anti-abuse; a signed flood still costs nothing
+        # beyond the window). Checked post-verify so it's keyed to a real account.
+        allowed, retry = account_limiter.hit(f"acct:{ctx.account_id}")
+        if not allowed:
+            return None, None, JSONResponse(
+                status_code=429,
+                content={"error": "rate_limited", "reason": "account_rate_limited"},
+                headers={"Retry-After": str(retry)},
             )
         # Register / bump last_seen on every authenticated call.
         db.upsert_account_seen(ctx.account_id, ctx.public_key_b64, now_fn())

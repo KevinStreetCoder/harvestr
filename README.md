@@ -384,6 +384,12 @@ real duplicates in <50 ms per file. Keeper chosen by longest filename
 | `impersonate_target` | curl_cffi target, `"chrome"` is safe default |
 | `min_duration_seconds` | Skip very short clips |
 
+### Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `HARVESTR_LOG_DIR` | Relocate the log directory (`streamonitor.log` + `universal.log`). Unset = the defaults next to the package / `downloads/`. (Upstream feature request lossless1024/StreaMonitor#294.) |
+
 ### Cookies
 
 Some sites (recu.me, camwhores.tv private videos, camvault, X.com premium)

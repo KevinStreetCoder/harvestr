@@ -48,6 +48,22 @@ live_backend/config.json.*
 # rules above don't catch them and the model list would leak.
 backups/
 
+# Keys & crypto material — PUBLIC REPO, never commit secrets (even in comments)
+*.key
+*.pem
+*.p12
+*.pfx
+service_ed25519.key
+# Real env files with secrets (the .example templates stay committed)
+.env
+.env.local
+.env.*.local
+!.env.example
+# Local / demo databases (may hold account data / usage)
+*.db
+*.sqlite
+*.sqlite3
+
 # State files — generated at runtime
 universal.log
 history.json

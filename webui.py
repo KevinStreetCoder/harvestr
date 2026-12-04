@@ -61,9 +61,27 @@ except ImportError:
     print("ERROR: Flask is required. Install with: pip install flask")
     sys.exit(1)
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-CONFIG_PATH = SCRIPT_DIR / "config.json"
-DOWNLOADS_DIR = SCRIPT_DIR / "downloads"
+# ── Resource vs. data directories (packaging aware) ───────────────────────────
+# In a normal source checkout these are the same folder, so behaviour is
+# unchanged. When the app is frozen into a self-contained build (PyInstaller),
+# code and shipped resources live next to / inside the executable (read-only,
+# wiped on reinstall) while the user's config, recordings and logs must live in
+# a writable per-user "Trove home". TROVE_HOME overrides the data location in
+# either mode; the packaged entrypoint (packaging/trove_app.py) sets it.
+if getattr(sys, "frozen", False):
+    # Read-only resources: PyInstaller unpacks bundled data under _MEIPASS.
+    SCRIPT_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    _DEFAULT_HOME = Path(os.environ.get("APPDATA") or Path.home()) / "Trove"
+    DATA_DIR = Path(os.environ.get("TROVE_HOME") or _DEFAULT_HOME)
+else:
+    SCRIPT_DIR = Path(__file__).resolve().parent
+    DATA_DIR = Path(os.environ["TROVE_HOME"]) if os.environ.get("TROVE_HOME") else SCRIPT_DIR
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    DATA_DIR = SCRIPT_DIR  # never crash boot over a bad TROVE_HOME
+CONFIG_PATH = DATA_DIR / "config.json"
+DOWNLOADS_DIR = DATA_DIR / "downloads"
 HISTORY_PATH = DOWNLOADS_DIR / "history.json"
 FAILED_PATH = DOWNLOADS_DIR / "failed.json"
 # HARVESTR_LOG_DIR relocates the log directory (upstream feature request
@@ -75,8 +93,8 @@ except OSError:
     LOG_DIR = DOWNLOADS_DIR  # bad HARVESTR_LOG_DIR -> fall back, never crash boot
 LOG_PATH = LOG_DIR / "universal.log"
 # Network settings (both gitignored, hold proxy credentials / rotation config):
-SITE_PROXIES_PATH = SCRIPT_DIR / "site_proxies.json"
-VPN_CONFIG_PATH = SCRIPT_DIR / "vpn_config.json"
+SITE_PROXIES_PATH = DATA_DIR / "site_proxies.json"
+VPN_CONFIG_PATH = DATA_DIR / "vpn_config.json"
 
 app = Flask(__name__)
 

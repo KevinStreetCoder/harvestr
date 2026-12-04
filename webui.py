@@ -23,6 +23,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -1628,6 +1629,55 @@ INDEX_HTML = r"""
   /* Filter chip row */
   .filter-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   .filter-row input, .filter-row select { width: auto; min-width: 120px; }
+
+  /* ── Library ─────────────────────────────────────────────────────────── */
+  .lib-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 12px; font-size: var(--fs-sm); color: var(--text-2); min-width: 0; }
+  .lib-meta .lib-root { font-family: var(--font-mono); font-size: var(--fs-xs);
+    color: var(--text-3); background: color-mix(in srgb, var(--text) 7%, transparent);
+    padding: 2px 7px; border-radius: var(--r-sm); max-width: 100%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lib-player-wrap { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .lib-player-wrap label { font-size: var(--fs-xs); color: var(--text-3);
+    text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+  .lib-filters input[type="date"] { min-width: 140px; }
+  .lib-date-sep { color: var(--text-3); font-size: var(--fs-sm); }
+  table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+  table th.sortable:hover { color: var(--accent); }
+  table th.sortable .sort-caret { opacity: 0; margin-left: 4px; transition: opacity var(--dur) var(--ease); }
+  table th.sortable.sorted .sort-caret { opacity: 1; }
+  table th.sortable:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
+  .lib-site-chip { display: inline-block; padding: 2px 8px; border-radius: var(--r-pill);
+    background: var(--bg-3); border: 1px solid var(--border-2);
+    font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+  .lib-dur { font-family: var(--font-mono); color: var(--text-2); }
+  .lib-dur.pending { color: var(--text-3); }
+  .lib-user { font-weight: 600; color: var(--text); word-break: break-word; }
+  .lib-file { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3);
+    word-break: break-all; }
+  .lib-play-btn { display: inline-flex; align-items: center; gap: 5px; }
+  .lib-subtabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .lib-seg { display: inline-flex; align-items: center; gap: 7px;
+    padding: 8px 14px; border-radius: var(--r-md); background: var(--bg-2);
+    border: 1px solid var(--border); color: var(--text-2);
+    font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+    transition: color var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+  .lib-seg:hover { color: var(--text); background: var(--bg-3); }
+  .lib-seg.active { color: var(--accent); background: var(--bg-3); border-color: var(--accent); }
+  .lib-seg:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
+  .lib-seg:active { transform: scale(.96); }
+  .acct-run { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+  .acct-run .dot { width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--text-3); flex: none; }
+  .acct-run.on { color: var(--good); }
+  .acct-run.on .dot { background: var(--good); }
+  @media (max-width: 640px) {
+    .lib-col-file, th.lib-col-file { display: none; }
+    .lib-player-wrap { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lib-seg, .lib-seg:active { transition: none; transform: none; }
+    table th.sortable .sort-caret { transition: none; }
+  }
   .filter-row .chip {
     padding: 4px 10px; border-radius: 8px; background: var(--bg-3);
     border: 1px solid var(--border-2); font-size: 11.5px; cursor: pointer;
@@ -2049,6 +2099,13 @@ INDEX_HTML = r"""
       Live
       <span id="tab-live-badge" class="tab-badge" hidden>0</span>
     </button>
+    <button class="tab-btn" role="tab" data-page="library"
+            aria-selected="false" aria-controls="page-library"
+            onclick="switchTab('library')">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      Library
+      <span id="tab-library-badge" class="tab-badge" hidden>0</span>
+    </button>
   </nav>
 
   <span class="status-pill" role="status" aria-live="polite">
@@ -2105,6 +2162,13 @@ INDEX_HTML = r"""
     </button>
     <button class="ghost" onclick="liveRefresh()" aria-label="Refresh">
       <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+    </button>
+  </div>
+  <div id="library-controls" style="display:none; gap:8px;">
+    <button class="ghost" onclick="loadLibrary(event, true)" aria-label="Rescan library"
+            data-tip="Rescan local recordings from disk">
+      <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      Rescan
     </button>
   </div>
 </header>
@@ -2594,6 +2658,115 @@ INDEX_HTML = r"""
     <div id="live-models" class="live-grid"></div>
   </div>
 </section><!-- /page-live -->
+
+<section id="page-library" class="page" role="tabpanel" aria-labelledby="tab-library" hidden>
+  <div class="lib-subtabs" role="tablist" aria-label="Library sections">
+    <button class="lib-seg active" data-sub="recordings" role="tab" aria-selected="true"
+            onclick="libSub('recordings')">
+      <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+      My recordings
+    </button>
+    <button class="lib-seg" data-sub="accounts" role="tab" aria-selected="false"
+            onclick="libSub('accounts')">
+      <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      My accounts
+    </button>
+  </div>
+
+  <div id="lib-sub-recordings">
+  <div class="card" style="grid-column: 1 / -1;">
+    <h2>
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      My recordings (<span id="lib-count">0</span>)
+    </h2>
+
+    <div class="lib-meta">
+      <span>Recordings on local storage</span>
+      <span class="lib-root" id="lib-root" data-tip="Recordings folder">…</span>
+      <div class="lib-player-wrap">
+        <label for="lib-player">Play with</label>
+        <select id="lib-player" onchange="libSetPlayer()" aria-label="Preferred media player"></select>
+      </div>
+    </div>
+
+    <div class="filter-row lib-filters">
+      <input id="lib-search" type="text" placeholder="Search username, site or file..."
+             oninput="renderLibrary()" style="min-width:240px;" aria-label="Search recordings"/>
+      <select id="lib-site" onchange="renderLibrary()" aria-label="Filter by site">
+        <option value="">All sites</option>
+      </select>
+      <input id="lib-date-from" type="date" onchange="renderLibrary()" aria-label="From date"/>
+      <span class="lib-date-sep">to</span>
+      <input id="lib-date-to" type="date" onchange="renderLibrary()" aria-label="To date"/>
+      <button class="ghost xs" onclick="libClearFilters()" data-tip="Clear all filters">Clear</button>
+    </div>
+
+    <div class="scroll-x" style="max-height: 560px; overflow-y: auto;">
+      <table id="lib-table">
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="username" onclick="setLibSort('username')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('username');}">Username<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="site" onclick="setLibSort('site')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('site');}">Site<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="mtime" onclick="setLibSort('mtime')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('mtime');}">Date<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="size" onclick="setLibSort('size')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('size');}" style="text-align:right;">Size<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="duration" onclick="setLibSort('duration')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('duration');}" style="text-align:right;">Duration<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable lib-col-file" data-sort="file" onclick="setLibSort('file')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setLibSort('file');}">File<span class="sort-caret" aria-hidden="true"></span></th>
+            <th aria-label="Actions"></th>
+          </tr>
+        </thead>
+        <tbody id="lib-body">
+          <tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  </div><!-- /lib-sub-recordings -->
+
+  <div id="lib-sub-accounts" hidden>
+  <div class="card" style="grid-column: 1 / -1;">
+    <h2>
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      My accounts (<span id="acct-count">0</span>)
+    </h2>
+
+    <div class="lib-meta">
+      <span>Models you track</span>
+      <span id="acct-running-pill" class="lib-site-chip" data-tip="Tracked models the recorder is set to poll">0 running</span>
+      <span class="lib-root" id="acct-path" data-tip="Tracked models file">…</span>
+    </div>
+
+    <div class="filter-row lib-filters">
+      <input id="acct-search" type="text" placeholder="Search username..."
+             oninput="renderAccounts()" style="min-width:240px;" aria-label="Search accounts"/>
+      <select id="acct-site" onchange="renderAccounts()" aria-label="Filter by site">
+        <option value="">All sites</option>
+      </select>
+      <select id="acct-running" onchange="renderAccounts()" aria-label="Filter by running state">
+        <option value="">All</option>
+        <option value="running">Running only</option>
+        <option value="paused">Paused only</option>
+      </select>
+      <button class="ghost xs" onclick="acctClearFilters()" data-tip="Clear all filters">Clear</button>
+    </div>
+
+    <div class="scroll-x" style="max-height: 560px; overflow-y: auto;">
+      <table id="acct-table">
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="username" onclick="setAcctSort('username')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setAcctSort('username');}">Username<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="site" onclick="setAcctSort('site')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setAcctSort('site');}">Site<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="sortable" data-sort="running" onclick="setAcctSort('running')" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setAcctSort('running');}">Running<span class="sort-caret" aria-hidden="true"></span></th>
+            <th class="lib-col-file">Room ID</th>
+          </tr>
+        </thead>
+        <tbody id="acct-body">
+          <tr><td colspan="4" class="muted" style="text-align:center;padding:20px;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  </div><!-- /lib-sub-accounts -->
+</section><!-- /page-library -->
 
 </div>
 
@@ -3931,6 +4104,355 @@ function renderFailed() {
   `).join('');
 }
 
+// ── Library (local recordings) ─────────────────────────────────────────────
+let _library = [];                         // full recording list from /api/library
+let _libPlayers = [];                      // detected players (allow-list)
+let _libPlayer = 'default';                // chosen player id
+let _libDur = {};                          // rel -> duration seconds (or null)
+let _libSort = {key: 'mtime', dir: 'desc'}; // current sort
+let _libLoaded = false;
+let _libDurQueue = [];                     // rels pending a duration probe
+let _libDurBusy = false;
+
+async function loadLibrary(ev, force) {
+  const btn = ev && ev.currentTarget;
+  if (btn) { btn.disabled = true; }
+  const tbody = document.getElementById('lib-body');
+  if (!_libLoaded || force) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">Scanning local storage…</td></tr>`;
+  }
+  try {
+    const d = await api('/api/library');
+    _library = d.recordings || [];
+    _libPlayers = d.players || [];
+    _libPlayer = d.player || 'default';
+    _libLoaded = true;
+    // Root path + player picker
+    const rootEl = document.getElementById('lib-root');
+    rootEl.textContent = d.root || '';
+    rootEl.setAttribute('data-tip', (d.root_exists ? '' : '(not found) ') + (d.root || ''));
+    _libBuildPlayerSelect();
+    _libBuildSiteFilter();
+    renderLibrary();
+    // Lazily probe durations for everything we loaded.
+    _libDur = {};
+    _libDurQueue = _library.map(r => r.rel);
+    _libPumpDurations();
+  } catch(e) {
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;color:var(--bad);">Could not load library: ${escapeHtml(e.message)}</td></tr>`;
+  } finally {
+    if (btn) { btn.disabled = false; }
+  }
+}
+
+function _libBuildPlayerSelect() {
+  const sel = document.getElementById('lib-player');
+  if (!sel) return;
+  sel.innerHTML = '';
+  _libPlayers.forEach(p => {
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = p.available ? p.name : (p.name + ' (not installed)');
+    o.disabled = !p.available;
+    sel.appendChild(o);
+  });
+  // Pick the saved player if it's still available, else fall back to default.
+  const avail = new Set(_libPlayers.filter(p => p.available).map(p => p.id));
+  if (!avail.has(_libPlayer)) _libPlayer = 'default';
+  sel.value = _libPlayer;
+}
+
+function _libBuildSiteFilter() {
+  const sel = document.getElementById('lib-site');
+  if (!sel) return;
+  const cur = sel.value;
+  const sites = Array.from(new Set(_library.map(r => r.site).filter(Boolean))).sort();
+  sel.innerHTML = '<option value="">All sites</option>' +
+    sites.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (sites.includes(cur)) sel.value = cur;
+}
+
+async function libSetPlayer() {
+  const sel = document.getElementById('lib-player');
+  const pid = sel.value;
+  _libPlayer = pid;
+  try {
+    await apiPostOk('/api/library/player', {player: pid});
+  } catch(e) { /* non-fatal; the play call still passes the id explicitly */ }
+}
+
+function libClearFilters() {
+  document.getElementById('lib-search').value = '';
+  document.getElementById('lib-site').value = '';
+  document.getElementById('lib-date-from').value = '';
+  document.getElementById('lib-date-to').value = '';
+  renderLibrary();
+}
+
+function setLibSort(key) {
+  if (_libSort.key === key) {
+    _libSort.dir = _libSort.dir === 'asc' ? 'desc' : 'asc';
+  } else {
+    _libSort.key = key;
+    // Text columns default A->Z; numeric/date columns default high->low.
+    _libSort.dir = (key === 'size' || key === 'mtime' || key === 'duration') ? 'desc' : 'asc';
+  }
+  renderLibrary();
+}
+
+function _libFiltered() {
+  const q = document.getElementById('lib-search').value.trim().toLowerCase();
+  const site = document.getElementById('lib-site').value;
+  const from = document.getElementById('lib-date-from').value; // yyyy-mm-dd or ''
+  const to = document.getElementById('lib-date-to').value;
+  const fromTs = from ? Date.parse(from + 'T00:00:00') / 1000 : null;
+  const toTs = to ? Date.parse(to + 'T23:59:59') / 1000 : null;
+  return _library.filter(r => {
+    if (site && r.site !== site) return false;
+    if (fromTs !== null && r.mtime < fromTs) return false;
+    if (toTs !== null && r.mtime > toTs) return false;
+    if (q) {
+      const hay = (r.username + ' ' + r.site + ' ' + r.slug + ' ' + r.file).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderLibrary() {
+  if (!_libLoaded) return;
+  const tbody = document.getElementById('lib-body');
+  const rows = _libFiltered();
+  const {key, dir} = _libSort;
+  const mul = dir === 'asc' ? 1 : -1;
+  rows.sort((a, b) => {
+    let av, bv;
+    if (key === 'size' || key === 'mtime') { av = a[key] || 0; bv = b[key] || 0; return (av - bv) * mul; }
+    if (key === 'duration') {
+      av = _libDur[a.rel]; bv = _libDur[b.rel];
+      // Unknown durations sort to the end regardless of direction.
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av - bv) * mul;
+    }
+    av = (a[key] || '').toString().toLowerCase();
+    bv = (b[key] || '').toString().toLowerCase();
+    return av.localeCompare(bv) * mul;
+  });
+
+  document.getElementById('lib-count').textContent = rows.length;
+  const badge = document.getElementById('tab-library-badge');
+  if (_library.length) { badge.textContent = _library.length; badge.hidden = false; }
+  else { badge.hidden = true; }
+
+  // Sort-caret indicators on headers
+  document.querySelectorAll('#lib-table th.sortable').forEach(th => {
+    const isSorted = th.dataset.sort === key;
+    th.classList.toggle('sorted', isSorted);
+    th.setAttribute('aria-sort', isSorted ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
+    const caret = th.querySelector('.sort-caret');
+    if (caret) caret.textContent = isSorted ? (dir === 'asc' ? '↑' : '↓') : '';
+  });
+
+  if (!rows.length) {
+    const msg = _library.length
+      ? 'No recordings match these filters.'
+      : 'No finished recordings on disk yet. Completed captures show up here.';
+    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:20px;">${msg}</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows.map(r => {
+    const d = _libDur[r.rel];
+    const durHtml = (d === undefined)
+      ? '<span class="lib-dur pending">…</span>'
+      : (d === null ? '<span class="lib-dur pending">n/a</span>'
+                    : `<span class="lib-dur">${secsHuman(Math.round(d))}</span>`);
+    const date = (r.mtime_iso || '').replace('T', ' ').slice(0, 16);
+    // Encode rel as a JS-string arg safe inside a double-quoted HTML attribute
+    // (same pattern as playVideo in the archive table).
+    const relArg = JSON.stringify(r.rel).replace(/"/g, '&quot;');
+    return `
+    <tr>
+      <td><span class="lib-user">${escapeHtml(r.username)}</span></td>
+      <td><span class="lib-site-chip" title="${escapeHtml(r.slug)}">${escapeHtml(r.site || r.slug || '?')}</span></td>
+      <td class="mono">${escapeHtml(date)}</td>
+      <td style="text-align:right;" class="mono">${bytesHuman(r.size || 0)}</td>
+      <td style="text-align:right;">${durHtml}</td>
+      <td class="lib-col-file"><span class="lib-file" title="${escapeHtml(r.rel)}">${escapeHtml(r.file)}</span></td>
+      <td style="text-align:right;white-space:nowrap;">
+        <button class="xs primary lib-play-btn" onclick="libPlay(this, ${relArg})" data-tip="Open in the selected player" aria-label="Play ${escapeHtml(r.file)}">
+          <svg class="ic" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>
+          Play
+        </button>
+        <button class="xs ghost" onclick="libReveal(${relArg})" data-tip="Show in folder" aria-label="Show in folder">
+          <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function libPlay(btn, rel) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await apiPostOk('/api/library/play', {rel: rel, player: _libPlayer});
+    if (r.ok) toast('Opening in ' + (_libPlayerName(_libPlayer)) + '…', 'success');
+    else toast('Play failed: ' + (r.error || ('HTTP ' + r.status)), 'error');
+  } catch(e) {
+    toast('Play failed: ' + e.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function _libPlayerName(pid) {
+  const p = _libPlayers.find(x => x.id === pid);
+  return p ? p.name : 'player';
+}
+
+async function libReveal(rel) {
+  // Reuse the existing confined open-folder endpoint. Build an absolute path
+  // from the recordings root; Path() on the server accepts forward slashes on
+  // Windows, and open-folder confines the result to the live recordings root.
+  try {
+    const root = (document.getElementById('lib-root').textContent || '').replace(/\\/g, '/').replace(/\/$/, '');
+    if (!root) return;
+    const r = await apiPostOk('/api/open-folder', {path: root + '/' + rel});
+    if (!r.ok) toast('Could not open folder: ' + (r.error || ('HTTP ' + r.status)), 'error');
+  } catch(e) { toast('Could not open folder', 'error'); }
+}
+
+// Probe durations a few at a time so a big library doesn't fire hundreds of
+// requests at once; each result patches just its row's duration cell.
+async function _libPumpDurations() {
+  if (_libDurBusy) return;
+  _libDurBusy = true;
+  try {
+    while (_libDurQueue.length) {
+      if (_currentPage !== 'library') break;   // stop probing when the user leaves
+      const batch = _libDurQueue.splice(0, 4);
+      await Promise.all(batch.map(async rel => {
+        try {
+          const d = await api('/api/library/duration?rel=' + encodeURIComponent(rel));
+          _libDur[rel] = (d && 'duration' in d) ? d.duration : null;
+        } catch(e) { _libDur[rel] = null; }
+      }));
+      // Re-render so new durations appear (and duration-sort updates).
+      if (_currentPage === 'library') renderLibrary();
+    }
+  } finally {
+    _libDurBusy = false;
+  }
+}
+
+// ── Library sub-tabs: recordings vs accounts ───────────────────────────────
+let _libSub = 'recordings';
+function libSub(sub) {
+  _libSub = sub;
+  document.getElementById('lib-sub-recordings').hidden = sub !== 'recordings';
+  document.getElementById('lib-sub-accounts').hidden = sub !== 'accounts';
+  document.querySelectorAll('.lib-seg').forEach(b => {
+    const on = b.dataset.sub === sub;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (sub === 'accounts') loadAccounts();
+}
+
+// ── Accounts (tracked models) ──────────────────────────────────────────────
+let _accounts = [];
+let _acctLoaded = false;
+let _acctSort = {key: 'username', dir: 'asc'};
+
+async function loadAccounts(force) {
+  const tbody = document.getElementById('acct-body');
+  if (!_acctLoaded || force) {
+    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px;">Loading tracked models…</td></tr>`;
+  }
+  try {
+    const d = await api('/api/library/accounts');
+    _accounts = d.accounts || [];
+    _acctLoaded = true;
+    document.getElementById('acct-path').textContent = d.path || '';
+    document.getElementById('acct-running-pill').textContent = (d.running || 0) + ' running';
+    _acctBuildSiteFilter();
+    renderAccounts();
+    if (d.error) toast('Accounts: ' + d.error, 'error');
+  } catch(e) {
+    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px;color:var(--bad);">Could not load accounts: ${escapeHtml(e.message)}</td></tr>`;
+  }
+}
+
+function _acctBuildSiteFilter() {
+  const sel = document.getElementById('acct-site');
+  if (!sel) return;
+  const cur = sel.value;
+  const sites = Array.from(new Set(_accounts.map(a => a.site).filter(Boolean))).sort();
+  sel.innerHTML = '<option value="">All sites</option>' +
+    sites.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (sites.includes(cur)) sel.value = cur;
+}
+
+function acctClearFilters() {
+  document.getElementById('acct-search').value = '';
+  document.getElementById('acct-site').value = '';
+  document.getElementById('acct-running').value = '';
+  renderAccounts();
+}
+
+function setAcctSort(key) {
+  if (_acctSort.key === key) _acctSort.dir = _acctSort.dir === 'asc' ? 'desc' : 'asc';
+  else { _acctSort.key = key; _acctSort.dir = 'asc'; }
+  renderAccounts();
+}
+
+function renderAccounts() {
+  if (!_acctLoaded) return;
+  const tbody = document.getElementById('acct-body');
+  const q = document.getElementById('acct-search').value.trim().toLowerCase();
+  const site = document.getElementById('acct-site').value;
+  const run = document.getElementById('acct-running').value;
+  let rows = _accounts.filter(a => {
+    if (site && a.site !== site) return false;
+    if (run === 'running' && !a.running) return false;
+    if (run === 'paused' && a.running) return false;
+    if (q && !a.username.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const {key, dir} = _acctSort;
+  const mul = dir === 'asc' ? 1 : -1;
+  rows.sort((a, b) => {
+    if (key === 'running') return ((a.running ? 1 : 0) - (b.running ? 1 : 0)) * mul;
+    return (a[key] || '').toString().toLowerCase()
+      .localeCompare((b[key] || '').toString().toLowerCase()) * mul;
+  });
+
+  document.getElementById('acct-count').textContent = rows.length;
+  document.querySelectorAll('#acct-table th.sortable').forEach(th => {
+    const isSorted = th.dataset.sort === key;
+    th.classList.toggle('sorted', isSorted);
+    th.setAttribute('aria-sort', isSorted ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
+    const caret = th.querySelector('.sort-caret');
+    if (caret) caret.textContent = isSorted ? (dir === 'asc' ? '↑' : '↓') : '';
+  });
+
+  if (!rows.length) {
+    const msg = _accounts.length ? 'No tracked models match these filters.'
+      : 'No tracked models found. Add models from the Live tab to see them here.';
+    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px;">${msg}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(a => `
+    <tr>
+      <td><span class="lib-user">${escapeHtml(a.username)}</span></td>
+      <td><span class="lib-site-chip">${escapeHtml(a.site || '?')}</span></td>
+      <td><span class="acct-run ${a.running ? 'on' : ''}"><span class="dot"></span>${a.running ? 'Running' : 'Paused'}</span></td>
+      <td class="lib-col-file"><span class="lib-file">${escapeHtml(a.room_id || '')}</span></td>
+    </tr>`).join('');
+}
+
 // ── Video preview modal ──────────────────────────────────────────────────
 function playVideo(path, title) {
   if (!path) { toast('No file path', 'error'); return; }
@@ -4033,13 +4555,18 @@ function switchTab(page) {
   });
   document.getElementById('page-archive').hidden = page !== 'archive';
   document.getElementById('page-live').hidden = page !== 'live';
+  document.getElementById('page-library').hidden = page !== 'library';
   document.getElementById('archive-controls').style.display = page === 'archive' ? 'flex' : 'none';
   document.getElementById('live-controls').style.display = page === 'live' ? 'flex' : 'none';
+  document.getElementById('library-controls').style.display = page === 'library' ? 'flex' : 'none';
   if (page === 'live') {
     liveLoadSites();
     liveRefresh();
     // Resume progress banner if a repair job is already running
     _checkExistingRepair();
+  }
+  if (page === 'library') {
+    loadLibrary();
   }
   // Update URL hash so it's shareable / refresh-friendly
   if (history.replaceState) history.replaceState(null, '', '#' + page);
@@ -5374,6 +5901,8 @@ const _paletteCmds = [
   {label:'Free up disk space…', kbd:'',       run:() => { switchTab('archive'); diskPruneToFree(); }},
   {label:'Open Archive tab',    kbd:'1',      run:() => switchTab('archive')},
   {label:'Open Live tab',       kbd:'2',      run:() => switchTab('live')},
+  {label:'Open Library tab',    kbd:'3',      run:() => switchTab('library')},
+  {label:'Rescan local library',kbd:'',       run:() => { switchTab('library'); loadLibrary(null, true); }},
   {label:'Focus add-performer',  kbd:'',      run:() => {switchTab('archive'); document.getElementById('new-perf').focus();}},
   {label:'Bulk add performers…', kbd:'',      run:() => {switchTab('archive'); openBulkAdd();}},
   {label:'Focus add-live-model', kbd:'',      run:() => {switchTab('live'); document.getElementById('live-new-username').focus();}},
@@ -5448,6 +5977,7 @@ document.addEventListener('keydown', (e) => {
              && document.activeElement.tagName !== 'TEXTAREA') {
     if (e.key === '1') switchTab('archive');
     else if (e.key === '2') switchTab('live');
+    else if (e.key === '3') switchTab('library');
   }
 });
 
@@ -5499,6 +6029,7 @@ document.addEventListener('keydown', (e) => {
   // Respect URL hash (#live → open Live tab)
   const initial = (location.hash || '').replace('#', '').toLowerCase();
   if (initial === 'live') switchTab('live');
+  else if (initial === 'library') switchTab('library');
 })();
 </script>
 </body>
@@ -6740,6 +7271,457 @@ def api_dedup():
         return jsonify({"ok": True, "message": message, "stdout": out[-2000:]})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ── Local recordings library ──────────────────────────────────────────────────
+# A read-only index of finished recordings already on local disk, plus a tightly
+# scoped "open in a locally installed media player" launcher. Everything here is
+# local-only: the dashboard binds 127.0.0.1, the launch endpoint confines the
+# target inside the recordings root (no path traversal), and it only spawns an
+# allow-listed player executable discovered by _detect_players().
+
+# Finished recordings are <root>/<username> [SLUG]/N.<ext>. In-progress captures
+# are N.tmp.ts; .part / .filename.lock / dotfiles are skipped too.
+_LIBRARY_VIDEO_EXTS = {".ts", ".mkv", ".mp4", ".m4v", ".mov", ".webm", ".flv", ".avi"}
+
+# siteslug -> friendly site name. Mirrors live_recording.SITES (the `siteslug`
+# attr); kept as a static copy so the library still names sites when the live
+# manager failed to boot. Augmented at runtime from _live.list_sites() if present.
+_SITE_SLUG_NAMES = {
+    "ATV": "AmateurTV", "BC": "BongaCams", "C4": "Cam4", "CS": "CamSoda",
+    "CC": "CamsCom", "CB": "Chaturbate", "CHTV": "Cherry.tv", "DC": "DreamCam",
+    "DCVR": "DreamCamVR", "FL": "FanslyLive", "F4F": "Flirt4Free",
+    "MV": "ManyVids", "MFC": "MyFreeCams", "SCHU": "SexChatHU",
+    "SM": "StreaMate", "SC": "StripChat", "SCVR": "StripChatVR",
+    "SW": "SwagLive", "TGO": "Tango", "XLC": "XLoveCam",
+}
+
+# ffprobe duration cache, keyed by (abspath, mtime_ns, size) so a re-recorded
+# file (same name, new content) re-probes instead of returning a stale value.
+_lib_dur_cache: dict = {}
+_lib_dur_lock = threading.Lock()
+
+
+def _library_root() -> Path:
+    """Resolve the recordings root the library scans.
+
+    Priority: the TROVE_RECORDINGS_DIR override, the live manager's live_dir
+    (what the recorder actually writes to), then config.json live.live_output_dir,
+    then downloads/_live. This mirrors live_recording's own resolution so the
+    library and the recorder agree on where recordings live."""
+    env = (os.environ.get("TROVE_RECORDINGS_DIR") or "").strip()
+    if env:
+        return Path(env).resolve()
+    try:
+        if _live is not None and getattr(_live, "live_dir", None):
+            return Path(_live.live_dir).resolve()
+    except Exception:
+        pass
+    try:
+        cfg = load_json(CONFIG_PATH)
+        d = ((cfg.get("live") or {}).get("live_output_dir") or "").strip()
+        if d:
+            return Path(d).resolve()
+    except Exception:
+        pass
+    return (DOWNLOADS_DIR / "_live").resolve()
+
+
+def _site_name_for_slug(slug: str) -> str:
+    """Friendly site name for a folder slug, preferring the live manager's own
+    mapping when available, then the static table, else the slug itself."""
+    if not slug:
+        return ""
+    try:
+        if _live is not None:
+            for s in _live.list_sites():
+                if (s.get("slug") or "").upper() == slug.upper():
+                    return s.get("name") or slug
+    except Exception:
+        pass
+    return _SITE_SLUG_NAMES.get(slug.upper(), slug)
+
+
+def _parse_folder_name(name: str):
+    """'<username> [SLUG]' -> (username, slug); ('<name>', '') when no slug."""
+    import re as _re
+    m = _re.match(r"^(.*?)\s*\[([^\]]+)\]\s*$", name)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return name.strip(), ""
+
+
+def _is_partial(fname: str) -> bool:
+    """Recorder in-progress / housekeeping files that must never be listed."""
+    low = fname.lower()
+    return (low.endswith(".tmp.ts") or low.endswith(".part")
+            or low.endswith(".lock") or low.endswith(".json")
+            or low.startswith("."))
+
+
+def _detect_players() -> list:
+    """Discover locally installed media players.
+
+    Returns a list of {id, name, path, available}. 'default' (the OS-registered
+    handler) is always available and has no path. The concrete players are
+    probed by well-known install paths, PATH, and (on Windows) a couple of
+    registry keys. The returned paths are the ONLY executables the play endpoint
+    will ever launch, so this list doubles as the launch allow-list."""
+    players = [{"id": "default", "name": "System default player",
+                "path": "", "available": True}]
+
+    def _first_existing(cands):
+        for c in cands:
+            try:
+                if c and os.path.isfile(c):
+                    return c
+            except Exception:
+                pass
+        return ""
+
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+
+    def _reg_path(hive, key, value):
+        if sys.platform != "win32":
+            return ""
+        try:
+            import winreg
+            with winreg.OpenKey(hive, key) as k:
+                v, _ = winreg.QueryValueEx(k, value)
+                return v or ""
+        except Exception:
+            return ""
+
+    # VLC
+    vlc = _first_existing([
+        os.path.join(pf, "VideoLAN", "VLC", "vlc.exe"),
+        os.path.join(pf86, "VideoLAN", "VLC", "vlc.exe"),
+        shutil.which("vlc") or "",
+    ])
+    if not vlc and sys.platform == "win32":
+        import winreg as _wr
+        d = _reg_path(_wr.HKEY_LOCAL_MACHINE, r"SOFTWARE\VideoLAN\VLC", "InstallDir")
+        if d:
+            vlc = _first_existing([os.path.join(d, "vlc.exe")])
+    players.append({"id": "vlc", "name": "VLC", "path": vlc, "available": bool(vlc)})
+
+    # MPC-HC / MPC-BE
+    mpc = _first_existing([
+        os.path.join(pf, "MPC-HC", "mpc-hc64.exe"),
+        os.path.join(pf86, "MPC-HC", "mpc-hc.exe"),
+        os.path.join(pf, "MPC-HC64", "mpc-hc64.exe"),
+        os.path.join(pf, "K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"),
+        os.path.join(pf86, "K-Lite Codec Pack", "MPC-HC", "mpc-hc.exe"),
+        os.path.join(pf, "MPC-BE x64", "mpc-be64.exe"),
+        os.path.join(pf86, "MPC-BE", "mpc-be.exe"),
+        shutil.which("mpc-hc64") or "", shutil.which("mpc-hc") or "",
+    ])
+    players.append({"id": "mpc-hc", "name": "MPC-HC", "path": mpc, "available": bool(mpc)})
+
+    # PotPlayer
+    pot = _first_existing([
+        os.path.join(pf, "DAUM", "PotPlayer", "PotPlayerMini64.exe"),
+        os.path.join(pf, "DAUM", "PotPlayer64", "PotPlayerMini64.exe"),
+        os.path.join(pf86, "DAUM", "PotPlayer", "PotPlayerMini.exe"),
+    ])
+    if not pot and sys.platform == "win32":
+        import winreg as _wr
+        d = (_reg_path(_wr.HKEY_CURRENT_USER, r"Software\DAUM\PotPlayer64", "ProgramPath")
+             or _reg_path(_wr.HKEY_CURRENT_USER, r"Software\DAUM\PotPlayer", "ProgramPath"))
+        if d:
+            pot = _first_existing([d])
+    players.append({"id": "potplayer", "name": "PotPlayer", "path": pot, "available": bool(pot)})
+
+    # mpv
+    mpv = _first_existing([
+        shutil.which("mpv") or "",
+        os.path.join(pf, "mpv", "mpv.exe"),
+        os.path.join(pf, "mpv.net", "mpvnet.exe"),
+    ])
+    players.append({"id": "mpv", "name": "mpv", "path": mpv, "available": bool(mpv)})
+
+    return players
+
+
+def _saved_player_id() -> str:
+    try:
+        cfg = load_json(CONFIG_PATH)
+        pid = ((cfg.get("ui") or {}).get("library_player") or "").strip()
+        return pid or "default"
+    except Exception:
+        return "default"
+
+
+def _save_player_id(pid: str) -> None:
+    """Persist the preferred player id into config.json without clobbering the
+    rest of the file (re-reads first, like the other config writers here)."""
+    cfg = load_json(CONFIG_PATH)
+    if not isinstance(cfg, dict):
+        cfg = {}
+    cfg.setdefault("ui", {})["library_player"] = pid
+    save_json(CONFIG_PATH, cfg)
+
+
+def _scan_library(root: Path) -> list:
+    """One shallow pass over <root>/<username> [SLUG]/*.<ext>. Returns finished
+    recordings only. `rel` is the POSIX-style path under root and is the handle
+    the play/duration endpoints use to re-resolve the file (never an absolute
+    path from the client)."""
+    out = []
+    try:
+        folders = [d for d in root.iterdir() if d.is_dir()]
+    except Exception:
+        return out
+    for d in folders:
+        username, slug = _parse_folder_name(d.name)
+        site = _site_name_for_slug(slug)
+        try:
+            entries = list(os.scandir(d))
+        except Exception:
+            continue
+        for e in entries:
+            try:
+                if not e.is_file():
+                    continue
+                fname = e.name
+                if _is_partial(fname):
+                    continue
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in _LIBRARY_VIDEO_EXTS:
+                    continue
+                st = e.stat()
+                rel = f"{d.name}/{fname}"
+                out.append({
+                    "rel": rel,
+                    "file": fname,
+                    "folder": d.name,
+                    "username": username,
+                    "site": site,
+                    "slug": slug,
+                    "size": st.st_size,
+                    "mtime": int(st.st_mtime),
+                    "mtime_iso": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                    "ext": ext.lstrip("."),
+                })
+            except Exception:
+                continue
+    return out
+
+
+def _library_resolve(rel: str, root: Path) -> Path:
+    """Resolve a client-supplied `rel` to an absolute file INSIDE root, or raise
+    ValueError. Rejects absolute inputs, drive letters, and ../ traversal by
+    checking the fully resolved path stays within the resolved root."""
+    rel = (rel or "").strip().replace("\\", "/")
+    if not rel:
+        raise ValueError("rel required")
+    p = Path(rel)
+    if p.is_absolute() or (p.drive or "") or rel.startswith("/") or rel.startswith("~"):
+        raise ValueError("rel must be relative to the recordings root")
+    root_r = root.resolve()
+    target = (root_r / p).resolve()
+    # commonpath guards against ../ escapes on both case-sensitive and win fs.
+    try:
+        if os.path.commonpath([str(target).lower(), str(root_r).lower()]) != str(root_r).lower():
+            raise ValueError("path escapes the recordings root")
+    except ValueError:
+        raise ValueError("path escapes the recordings root")
+    return target
+
+
+@app.route("/api/library")
+def api_library():
+    """List finished local recordings as JSON (local-only, read-only scan).
+
+    Returns {root, count, players, player, recordings:[...]}. Durations are NOT
+    probed here (they'd block the listing); the UI fetches them lazily per row
+    from /api/library/duration."""
+    root = _library_root()
+    recs = _scan_library(root) if root.exists() else []
+    players = _detect_players()
+    return jsonify({
+        "root": str(root),
+        "root_exists": root.exists(),
+        "count": len(recs),
+        "players": players,
+        "player": _saved_player_id(),
+        "recordings": recs,
+    })
+
+
+def _accounts_path() -> Path:
+    """Where the tracked-models list (live_models.json) lives.
+
+    Priority: the TROVE_LIVE_MODELS_PATH override, the live manager's own
+    config_path (what the recorder reads/writes), then downloads/live_models.json.
+    This is the source of truth for tracked usernames (config.json performers is
+    the Archive list, a different thing)."""
+    env = (os.environ.get("TROVE_LIVE_MODELS_PATH") or "").strip()
+    if env:
+        return Path(env).resolve()
+    try:
+        if _live is not None and getattr(_live, "config_path", None):
+            return Path(_live.config_path).resolve()
+    except Exception:
+        pass
+    return (DOWNLOADS_DIR / "live_models.json").resolve()
+
+
+@app.route("/api/library/accounts")
+def api_library_accounts():
+    """List tracked models (the user's 'accounts') from live_models.json.
+
+    Read-only. De-duplicated by (username, site). Returns the raw fields the UI
+    filters/sorts on; 'running' reflects whether the recorder is set to poll
+    that model."""
+    path = _accounts_path()
+    accounts = []
+    err = None
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):  # tolerate {models:[...]} or {key:obj}
+                data = data.get("models") or list(data.values())
+            seen = set()
+            for m in (data or []):
+                if not isinstance(m, dict):
+                    continue
+                user = (m.get("username") or "").strip()
+                site = (m.get("site") or "").strip()
+                if not user:
+                    continue
+                key = (user.lower(), site.lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                accounts.append({
+                    "username": user,
+                    "site": site,
+                    "running": bool(m.get("running")),
+                    "room_id": str(m.get("room_id") or ""),
+                })
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+    return jsonify({
+        "path": str(path),
+        "exists": path.exists(),
+        "count": len(accounts),
+        "running": sum(1 for a in accounts if a["running"]),
+        "accounts": accounts,
+        "error": err,
+    })
+
+
+@app.route("/api/library/duration")
+def api_library_duration():
+    """ffprobe one recording's duration in seconds (cached). Optional feature:
+    returns {duration: null} if ffprobe is missing or the probe fails, never an
+    error that would break the row."""
+    rel = request.args.get("rel", "")
+    root = _library_root()
+    try:
+        target = _library_resolve(rel, root)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not target.is_file():
+        return jsonify({"error": "not found"}), 404
+    try:
+        st = target.stat()
+        key = (str(target).lower(), st.st_mtime_ns, st.st_size)
+    except Exception:
+        key = (str(target).lower(), 0, 0)
+    with _lib_dur_lock:
+        if key in _lib_dur_cache:
+            return jsonify({"duration": _lib_dur_cache[key]})
+    dur = None
+    try:
+        from video_repair import _ffprobe
+        probe = _ffprobe()
+        if probe:
+            r = subprocess.run(
+                [probe, "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(target)],
+                capture_output=True, text=True, timeout=20)
+            s = (r.stdout or "").strip()
+            if s:
+                dur = round(float(s), 1)
+    except Exception:
+        dur = None
+    with _lib_dur_lock:
+        _lib_dur_cache[key] = dur
+    return jsonify({"duration": dur})
+
+
+@app.route("/api/library/player", methods=["POST"])
+def api_library_set_player():
+    """Persist the user's preferred player id. Validates against the detected
+    allow-list so an arbitrary id/path can't be stored and later launched."""
+    body = request.get_json(silent=True) or {}
+    pid = (body.get("player") or "").strip()
+    valid = {p["id"] for p in _detect_players() if p.get("available")}
+    if pid not in valid:
+        return jsonify({"error": f"unknown or unavailable player {pid!r}"}), 400
+    try:
+        _save_player_id(pid)
+    except Exception as e:
+        return jsonify({"error": f"save: {e}"}), 500
+    return jsonify({"ok": True, "player": pid})
+
+
+@app.route("/api/library/play", methods=["POST"])
+def api_library_play():
+    """Open a local recording in a locally installed player.
+
+    Body: {"rel": "<username [SLUG]>/<file>", "player": "<id>"?}. Security:
+      * `rel` is resolved strictly inside the recordings root (no absolute paths,
+        no ../ traversal) via _library_resolve.
+      * the file must exist, be a real file, carry a known video extension, and
+        not be an in-progress/partial file.
+      * the player is chosen from the detected allow-list only; its exact
+        executable path is what we spawn. 'default' uses the OS handler."""
+    body = request.get_json(silent=True) or {}
+    rel = (body.get("rel") or "").strip()
+    root = _library_root()
+    try:
+        target = _library_resolve(rel, root)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not target.is_file():
+        return jsonify({"error": f"not found: {rel}"}), 404
+    if _is_partial(target.name) or os.path.splitext(target.name)[1].lower() not in _LIBRARY_VIDEO_EXTS:
+        return jsonify({"error": "not a playable recording"}), 400
+
+    players = _detect_players()
+    by_id = {p["id"]: p for p in players}
+    pid = (body.get("player") or "").strip() or _saved_player_id()
+    chosen = by_id.get(pid)
+    if chosen is None or not chosen.get("available"):
+        # Fall back to the OS default rather than refusing outright.
+        pid, chosen = "default", by_id["default"]
+    else:
+        # Remember a concrete, valid choice so it sticks next time.
+        try:
+            _save_player_id(pid)
+        except Exception:
+            pass
+
+    try:
+        if pid == "default":
+            if sys.platform == "win32":
+                os.startfile(str(target))  # noqa: S606 (local, path-confined)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(target)])
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+        else:
+            exe = chosen.get("path") or ""
+            if not exe or not os.path.isfile(exe):
+                return jsonify({"error": "player executable not found"}), 400
+            subprocess.Popen([exe, str(target)])
+    except Exception as e:
+        return jsonify({"error": f"launch: {e}"}), 500
+    return jsonify({"ok": True, "player": pid, "played": target.name})
 
 
 @app.route("/file")

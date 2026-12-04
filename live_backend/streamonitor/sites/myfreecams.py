@@ -10,6 +10,11 @@ from streamonitor.enums import Status
 class MyFreeCams(Bot):
     site: str = 'MyFreeCams'
     siteslug: str = 'MFC'
+    # share.myfreecams.com serves a safe-for-work page without the
+    # `campreview` element until the 18+ prompt is accepted; the prompt's
+    # JS (mfcDismissAgeVerification) only sets this cookie. Sent per request
+    # because CFSessionManager replaces its cookie jar when it re-mints.
+    AGE_GATE_COOKIES: Dict[str, str] = {'gw': 'true'}
 
     def __init__(self, username: str) -> None:
         super().__init__(username)
@@ -48,7 +53,8 @@ class MyFreeCams(Bot):
             response = self.session.get(
                 playlist_url,
                 timeout=30,
-                bucket='playlist'
+                bucket='playlist',
+                cookies=self.AGE_GATE_COOKIES,
             )
             
             if response.status_code != 200:
@@ -81,7 +87,8 @@ class MyFreeCams(Bot):
             response = self.session.get(
                 f'https://share.myfreecams.com/{self.username}',
                 timeout=30,
-                bucket='status'
+                bucket='status',
+                cookies=self.AGE_GATE_COOKIES,
             )
             
             if response.status_code == 404:

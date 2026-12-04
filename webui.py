@@ -2233,10 +2233,10 @@ INDEX_HTML = r"""
 
   <!-- Header stats strip -->
   <div class="stats">
-    <div class="stat-box"><div class="value" id="stat-perf">…</div><div class="label">Performers</div></div>
-    <div class="stat-box good"><div class="value" id="stat-hist">…</div><div class="label">Downloaded</div></div>
-    <div class="stat-box bad"><div class="value" id="stat-fail">…</div><div class="label">Permanently Failed</div></div>
-    <div class="stat-box warn"><div class="value" id="stat-disk">…</div><div class="label">Total Size</div></div>
+    <div class="stat-box" data-tip="Performers you are tracking for archive downloads" data-tip-pos="bottom"><div class="value" id="stat-perf">…</div><div class="label">Performers</div></div>
+    <div class="stat-box good" data-tip="Videos downloaded and saved to your output folder" data-tip-pos="bottom"><div class="value" id="stat-hist">…</div><div class="label">Downloaded</div></div>
+    <div class="stat-box bad" data-tip="Downloads that failed after every retry and were given up on" data-tip-pos="bottom"><div class="value" id="stat-fail">…</div><div class="label">Permanently Failed</div></div>
+    <div class="stat-box warn" data-tip="Total disk space used by your downloads so far" data-tip-pos="bottom"><div class="value" id="stat-disk">…</div><div class="label">Total Size</div></div>
   </div>
 
   <!-- Active downloads progress -->
@@ -2533,26 +2533,26 @@ INDEX_HTML = r"""
     </div>
     <!-- Live stats strip -->
     <div class="stats">
-      <div class="stat-box"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div>
+      <div class="stat-box" data-tip="Performers being monitored for live recording" data-tip-pos="bottom"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div>
         <svg class="kpi-spark s-accent" id="kspark-total" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-running">…</div><div class="label">Polling</div>
+      <div class="stat-box accent" data-tip="Models currently being checked for an active live stream" data-tip-pos="bottom"><div class="value" id="live-stat-running">…</div><div class="label">Polling</div>
         <svg class="kpi-spark s-accent" id="kspark-running" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box good"><div class="value" id="live-stat-recording">…</div><div class="label">Recording now</div>
+      <div class="stat-box good" data-tip="Live streams being captured to disk right now" data-tip-pos="bottom"><div class="value" id="live-stat-recording">…</div><div class="label">Recording now</div>
         <svg class="kpi-spark s-good" id="kspark-recording" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-speed">…</div><div class="label"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 3v14M6 11l6 6 6-6"/></svg> Network</div>
+      <div class="stat-box accent" data-tip="Current combined download speed across all recordings" data-tip-pos="bottom"><div class="value" id="live-stat-speed">…</div><div class="label"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 3v14M6 11l6 6 6-6"/></svg> Network</div>
         <svg class="kpi-spark s-teal" id="kspark-speed" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-avgspeed">…</div><div class="label">Avg network</div>
+      <div class="stat-box accent" data-tip="Average download speed over the recent window" data-tip-pos="bottom"><div class="value" id="live-stat-avgspeed">…</div><div class="label">Avg network</div>
         <svg class="kpi-spark s-teal" id="kspark-avgspeed" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box warn"><div class="value" id="live-stat-size">…</div><div class="label">Recorded size</div>
+      <div class="stat-box warn" data-tip="Total size of live recordings captured this session" data-tip-pos="bottom"><div class="value" id="live-stat-size">…</div><div class="label">Recorded size</div>
         <svg class="kpi-spark s-warn" id="kspark-size" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
-      <div class="stat-box" id="live-stat-disk-box"><div class="value" id="live-stat-disk">…</div><div class="label" id="live-stat-disk-label">Free on disk</div>
+      <div class="stat-box" id="live-stat-disk-box" data-tip="Free space left on the recording drive" data-tip-pos="bottom"><div class="value" id="live-stat-disk">…</div><div class="label" id="live-stat-disk-label">Free on disk</div>
         <svg class="kpi-spark s-mut" id="kspark-disk" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
     </div>
 
     <!-- Monitor widgets: sparkline + VPN + per-site dots -->
     <div class="mon-row">
       <div class="mon-card">
-        <div class="mon-title wrap">Throughput
+        <div class="mon-title wrap" data-tip="Live download and disk write speed over the last few minutes">Throughput
           <span class="spark-legend">
             <span class="lg lg-net"><i></i>Network <b id="mon-net-cur">…</b></span>
             <span class="lg lg-wr"><i></i>Write <b id="mon-wr-cur">…</b></span>
@@ -2565,18 +2565,18 @@ INDEX_HTML = r"""
         <div class="mon-sub" id="mon-continuity">…</div>
       </div>
       <div class="mon-card">
-        <div class="mon-title">VPN exit</div>
+        <div class="mon-title" data-tip="The VPN exit location your recording traffic routes through">VPN exit</div>
         <div id="mon-vpn" class="mon-vpn">…</div>
       </div>
       <div class="mon-card">
-        <div class="mon-title">Sites <span class="muted" style="text-transform:none;letter-spacing:0">(click to record on/off)</span></div>
+        <div class="mon-title" data-tip="Per site recorder status. Click a site to turn its recording on or off">Sites <span class="muted" style="text-transform:none;letter-spacing:0">(click to record on/off)</span></div>
         <div id="mon-site-dots" class="mon-site-dots">…</div>
       </div>
     </div>
     <!-- Alerts feed + top recorders -->
     <div class="mon-row">
       <div class="mon-card mon-grow">
-        <div class="mon-title">
+        <div class="mon-title" data-tip="Warnings and errors from the recorder, newest first">
           Recent events
           <span id="alert-count" class="alert-count" hidden>0</span>
           <div class="alert-tools" style="margin-left:auto;">
@@ -2589,7 +2589,7 @@ INDEX_HTML = r"""
         <div id="mon-alerts" class="mon-list">…</div>
       </div>
       <div class="mon-card mon-grow">
-        <div class="mon-title">Top recorders (live)</div>
+        <div class="mon-title" data-tip="Models using the most network bandwidth right now">Top recorders (live)</div>
         <div id="mon-top" class="mon-list">…</div>
       </div>
     </div>
@@ -2724,7 +2724,7 @@ INDEX_HTML = r"""
     <button class="lib-seg" data-sub="accounts" role="tab" aria-selected="false"
             onclick="libSub('accounts')">
       <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      My accounts
+      My Models
     </button>
   </div>
 
@@ -2781,7 +2781,7 @@ INDEX_HTML = r"""
   <div class="card" style="grid-column: 1 / -1;">
     <h2>
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      My accounts (<span id="acct-count">0</span>)
+      My Models (<span id="acct-count">0</span>)
     </h2>
 
     <div class="lib-meta">
@@ -2792,7 +2792,7 @@ INDEX_HTML = r"""
 
     <div class="filter-row lib-filters">
       <input id="acct-search" type="text" placeholder="Search username..."
-             oninput="renderAccounts()" style="min-width:240px;" aria-label="Search accounts"/>
+             oninput="renderAccounts()" style="min-width:240px;" aria-label="Search models"/>
       <select id="acct-site" onchange="renderAccounts()" aria-label="Filter by site">
         <option value="">All sites</option>
       </select>
@@ -4436,7 +4436,7 @@ async function loadAccounts(force) {
     renderAccounts();
     if (d.error) toast('Accounts: ' + d.error, 'error');
   } catch(e) {
-    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px;color:var(--bad);">Could not load accounts: ${escapeHtml(e.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px;color:var(--bad);">Could not load your tracked models: ${escapeHtml(e.message)}</td></tr>`;
   }
 }
 
@@ -4907,7 +4907,7 @@ function renderAlerts() {
   }
   if (!rows.length) {
     el.innerHTML = '<span class="muted">' +
-      (raw.length ? 'no events match this filter' : 'no recent warnings \u2014 all clear') + '</span>';
+      (raw.length ? 'no events match this filter' : 'no recent warnings, all clear') + '</span>';
     return;
   }
   el.innerHTML = rows.map((g, i) => {

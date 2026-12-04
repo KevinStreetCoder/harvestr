@@ -10,6 +10,11 @@ The service holds the **private** signing key and exposes only the matching
 
 Tunables (free-tier window/limit, 1h cap, token lifetime, clock skew) are read
 from the environment so tests can shrink them, with the spec defaults baked in.
+
+The **admin console** is gated by ``$TROVE_ADMIN_TOKEN`` -- a shared secret,
+separate from the per-account keypair auth. When it is unset the admin API and
+console are disabled (every admin call returns 403), so a service never exposes
+them by accident.
 """
 
 from __future__ import annotations
@@ -63,6 +68,7 @@ class Settings:
     token_ttl_seconds: int
     paid_term_seconds: int
     request_max_skew_seconds: int
+    admin_token: str = ""
     log_level: str = "INFO"
     log_json: bool = True
 
@@ -91,6 +97,7 @@ class Settings:
             token_ttl_seconds=int(os.environ.get("TROVE_TOKEN_TTL", str(14 * 24 * 3600))),
             paid_term_seconds=int(os.environ.get("TROVE_PAID_TERM", str(30 * 24 * 3600))),
             request_max_skew_seconds=int(os.environ.get("TROVE_MAX_SKEW", "300")),
+            admin_token=os.environ.get("TROVE_ADMIN_TOKEN", "").strip(),
             log_level=os.environ.get("TROVE_LOG_LEVEL", "INFO"),
             log_json=os.environ.get("TROVE_LOG_JSON", "1") not in ("0", "false", "False"),
         )

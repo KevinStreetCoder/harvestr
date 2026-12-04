@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
+from dataclasses import asdict
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import text
 
+from . import admin as admin_auth
 from . import auth, quota, tokens
 from .config import Settings, get_settings
 from .db import make_engine
@@ -38,6 +41,16 @@ from .models import (
     SessionStartResp,
 )
 from .store import Store
+from .web import STATIC_DIR, pages
+
+# A Trove account id is an opaque 32-char lowercase hex handle (spec §4).
+_ACCOUNT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_STATIC_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
 
 
 def _accepted_vouchers() -> set:
@@ -275,6 +288,242 @@ def create_app(
                 machine_fingerprint=bound_fp or None,
             ),
         )
+
+    # --- account/overview (signed, read-only) ------------------------------
+    # Powers the account status page: tier, entitlement and the live free-tier
+    # quota, WITHOUT consuming a session (unlike /session/start).
+    @app.get("/account/overview")
+    async def account_overview(request: Request):
+        ctx, _body, err = await _authenticate(request)
+        if err is not None:
+            return err
+        now = now_fn()
+        acct = db.get_account(ctx.account_id)  # _authenticate upserted it
+        snap = quota.snapshot(db, acct, now=now, settings=cfg)
+        return {
+            "account_id": ctx.account_id,
+            "tier": snap.tier,
+            "paid": snap.paid,
+            "paid_expiry": snap.paid_expiry,
+            "limit": snap.limit,
+            "used": snap.used,
+            "remaining": snap.remaining,
+            "window_seconds": snap.window_seconds,
+            "window_reset_at": snap.window_reset_at,
+            "max_session_seconds": snap.max_session_seconds,
+            "free_limit_override": snap.free_limit_override,
+            "last_seen": acct["last_seen"],
+        }
+
+    # ======================================================================
+    #  Web UI (account-facing pages + admin console) and its static assets.
+    #  Served from the same app so `devstack.py serve` brings up the API and
+    #  both UIs together on :8900.
+    # ======================================================================
+
+    @app.get("/static/{name}")
+    async def static_file(name: str):
+        safe = os.path.basename(name)
+        fp = STATIC_DIR / safe
+        if safe != name or not fp.is_file():
+            return JSONResponse(status_code=404, content={"error": "not_found"})
+        ctype = _STATIC_TYPES.get(fp.suffix, "application/octet-stream")
+        return Response(
+            content=fp.read_bytes(),
+            media_type=ctype,
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    async def page_home():
+        return HTMLResponse(pages.landing_page())
+
+    @app.get("/account", response_class=HTMLResponse)
+    async def page_account():
+        return HTMLResponse(pages.account_page())
+
+    @app.get("/upgrade", response_class=HTMLResponse)
+    async def page_upgrade():
+        return HTMLResponse(pages.upgrade_page())
+
+    @app.get("/admin", response_class=HTMLResponse)
+    async def page_admin():
+        return HTMLResponse(pages.admin_page())
+
+    # ---------------------------------------------------------------- admin API
+    # A separate trust domain: the shared admin token (see :mod:`admin`), NOT an
+    # account keypair. Every handler guards first. The admin only ever sees
+    # opaque account ids, tiers, entitlements and usage, never identities.
+
+    def _admin_guard(request: Request) -> Optional[JSONResponse]:
+        try:
+            admin_auth.verify_admin(request.headers, cfg.admin_token)
+        except admin_auth.AdminAuthError as exc:
+            return JSONResponse(status_code=exc.status, content={"error": "admin_auth", "reason": exc.reason})
+        return None
+
+    def _bad_account_id(account_id: str) -> Optional[JSONResponse]:
+        if not _ACCOUNT_ID_RE.match(account_id):
+            return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_account_id"})
+        return None
+
+    @app.get("/admin/api/stats")
+    async def admin_stats(request: Request):
+        guard = _admin_guard(request)
+        if guard is not None:
+            return guard
+        now = now_fn()
+        stats = db.admin_stats(now=now, window_seconds=cfg.free_window_seconds)
+        stats["config"] = {
+            "free_session_limit": cfg.free_session_limit,
+            "free_window_seconds": cfg.free_window_seconds,
+            "max_session_seconds": cfg.max_session_seconds,
+            "paid_term_seconds": cfg.paid_term_seconds,
+        }
+        return stats
+
+    def _decorate_account(row: Dict[str, Any], now: int) -> Dict[str, Any]:
+        active = bool(row["tier"] == "paid" and row["paid_expiry"] and now < row["paid_expiry"])
+        return {
+            "account_id": row["account_id"],
+            "tier": row["tier"],
+            "active": active,
+            "paid_expiry": row["paid_expiry"],
+            "free_limit_override": row.get("free_limit_override"),
+            "effective_limit": quota.free_limit_for(row, cfg),
+            "created_at": row["created_at"],
+            "last_seen": row["last_seen"],
+            "sessions_in_window": row.get("sessions_in_window", 0),
+            "sessions_total": row.get("sessions_total", 0),
+        }
+
+    @app.get("/admin/api/accounts")
+    async def admin_list_accounts(
+        request: Request, query: str = "", limit: int = 20, offset: int = 0
+    ):
+        guard = _admin_guard(request)
+        if guard is not None:
+            return guard
+        now = now_fn()
+        # account ids are hex; drop anything else so the LIKE prefix is safe.
+        q = re.sub(r"[^0-9a-f]", "", (query or "").lower())[:32]
+        limit = max(1, min(200, int(limit)))
+        offset = max(0, int(offset))
+        result = db.list_accounts(
+            query=q or None, limit=limit, offset=offset,
+            now=now, window_seconds=cfg.free_window_seconds,
+        )
+        return {
+            "total": result["total"],
+            "limit": limit,
+            "offset": offset,
+            "items": [_decorate_account(r, now) for r in result["items"]],
+        }
+
+    @app.get("/admin/api/accounts/{account_id}")
+    async def admin_account_detail(request: Request, account_id: str):
+        guard = _admin_guard(request)
+        if guard is not None:
+            return guard
+        bad = _bad_account_id(account_id)
+        if bad is not None:
+            return bad
+        acct = db.get_account(account_id)
+        if acct is None:
+            return JSONResponse(status_code=404, content={"error": "not_found", "reason": "unknown_account"})
+        now = now_fn()
+        snap = quota.snapshot(db, acct, now=now, settings=cfg)
+        usage = db.account_usage(account_id, now=now, window_seconds=cfg.free_window_seconds)
+        return {
+            "account": {
+                "account_id": acct["account_id"],
+                "tier": acct["tier"],
+                "paid_expiry": acct["paid_expiry"],
+                "activation_id": acct["activation_id"],
+                "free_limit_override": acct.get("free_limit_override"),
+                "created_at": acct["created_at"],
+                "last_seen": acct["last_seen"],
+            },
+            "snapshot": asdict(snap),
+            "usage": usage,
+            "recent_sessions": db.recent_sessions(account_id, limit=25),
+        }
+
+    @app.post("/admin/api/accounts/{account_id}/subscription")
+    async def admin_subscription(request: Request, account_id: str):
+        guard = _admin_guard(request)
+        if guard is not None:
+            return guard
+        bad = _bad_account_id(account_id)
+        if bad is not None:
+            return bad
+        acct = db.get_account(account_id)
+        if acct is None:
+            return JSONResponse(status_code=404, content={"error": "not_found", "reason": "unknown_account"})
+        body = await _read_body(request)
+        action = str(body.get("action", "")).strip()
+        now = now_fn()
+
+        if action == "revoke":
+            db.revoke_paid(account_id)
+            return {"ok": True, "action": "revoke", "tier": "free"}
+
+        if action in ("grant", "extend"):
+            try:
+                days = int(body.get("days", 0))
+            except (TypeError, ValueError):
+                days = 0
+            if days <= 0:
+                return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_days"})
+            if action == "grant":
+                base = now
+            else:  # extend from the later of now / current expiry
+                base = max(now, int(acct["paid_expiry"] or now))
+            expiry = base + days * 86400
+            db.set_paid(
+                account_id,
+                paid_expiry=expiry,
+                activation_id=acct["activation_id"] or uuid.uuid4().hex,
+                machine_fingerprint=acct["machine_fingerprint"] or "admin-grant",
+            )
+            return {"ok": True, "action": action, "tier": "paid", "paid_expiry": expiry}
+
+        return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_action"})
+
+    @app.post("/admin/api/accounts/{account_id}/quota")
+    async def admin_quota(request: Request, account_id: str):
+        guard = _admin_guard(request)
+        if guard is not None:
+            return guard
+        bad = _bad_account_id(account_id)
+        if bad is not None:
+            return bad
+        acct = db.get_account(account_id)
+        if acct is None:
+            return JSONResponse(status_code=404, content={"error": "not_found", "reason": "unknown_account"})
+        body = await _read_body(request)
+        action = str(body.get("action", "")).strip()
+        now = now_fn()
+
+        if action == "set_limit":
+            try:
+                value = int(body.get("limit"))
+            except (TypeError, ValueError):
+                return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_limit"})
+            if value < 0:
+                return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_limit"})
+            db.set_free_limit_override(account_id, value)
+            return {"ok": True, "action": "set_limit", "free_limit_override": value}
+
+        if action == "clear_limit":
+            db.set_free_limit_override(account_id, None)
+            return {"ok": True, "action": "clear_limit", "free_limit_override": None}
+
+        if action == "reset":
+            removed = db.reset_quota_window(account_id, now - cfg.free_window_seconds)
+            return {"ok": True, "action": "reset", "removed": removed}
+
+        return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "bad_action"})
 
     return app
 

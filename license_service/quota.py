@@ -35,6 +35,15 @@ def _window_reset_at(store: Store, account_id: str, window_start: int, window_se
     return oldest + window_seconds
 
 
+def free_limit_for(account_row, settings) -> int:
+    """The effective free session limit: a per-account admin override, else the
+    service-wide default (spec §5). A negative override is treated as 0."""
+    override = account_row.get("free_limit_override")
+    if override is None:
+        return settings.free_session_limit
+    return max(0, int(override))
+
+
 def decide_start(store: Store, account_row, *, now: int, settings) -> StartDecision:
     """Decide whether a session may start; does NOT create the session row."""
     max_sess = settings.max_session_seconds
@@ -52,7 +61,7 @@ def decide_start(store: Store, account_row, *, now: int, settings) -> StartDecis
 
     window_seconds = settings.free_window_seconds
     window_start = now - window_seconds
-    limit = settings.free_session_limit
+    limit = free_limit_for(account_row, settings)
     used = store.count_sessions_in_window(account_row["account_id"], window_start)
 
     if used >= limit:
@@ -80,6 +89,70 @@ def decide_start(store: Store, account_row, *, now: int, settings) -> StartDecis
             store, account_row["account_id"], window_start, window_seconds, now
         ),
         max_session_seconds=max_sess,
+    )
+
+
+@dataclass
+class QuotaSnapshot:
+    """Read-only view of an account's current entitlement + free-tier usage.
+
+    Unlike :func:`decide_start` this never implies a slot will be consumed: it
+    reports what the account looks like *right now*, for the status page and the
+    admin console. ``remaining`` is how many free sessions are still available.
+    """
+
+    tier: str
+    paid: bool
+    paid_expiry: Optional[int]
+    limit: int
+    used: int
+    remaining: Optional[int]  # None for paid (unlimited)
+    window_seconds: int
+    window_reset_at: Optional[int]
+    max_session_seconds: int
+    free_limit_override: Optional[int]
+
+
+def snapshot(store: Store, account_row, *, now: int, settings) -> QuotaSnapshot:
+    """Compute an account's current quota/entitlement view with no side effects."""
+    max_sess = settings.max_session_seconds
+    is_paid = bool(
+        account_row["tier"] == "paid"
+        and account_row["paid_expiry"]
+        and now < account_row["paid_expiry"]
+    )
+    override = account_row.get("free_limit_override")
+    window_seconds = settings.free_window_seconds
+    window_start = now - window_seconds
+    used = store.count_sessions_in_window(account_row["account_id"], window_start)
+    if is_paid:
+        return QuotaSnapshot(
+            tier="paid",
+            paid=True,
+            paid_expiry=account_row["paid_expiry"],
+            limit=free_limit_for(account_row, settings),
+            used=used,
+            remaining=None,
+            window_seconds=window_seconds,
+            window_reset_at=None,
+            max_session_seconds=max_sess,
+            free_limit_override=override,
+        )
+    limit = free_limit_for(account_row, settings)
+    remaining = max(0, limit - used)
+    return QuotaSnapshot(
+        tier="free",
+        paid=False,
+        paid_expiry=None,
+        limit=limit,
+        used=used,
+        remaining=remaining,
+        window_seconds=window_seconds,
+        window_reset_at=_window_reset_at(
+            store, account_row["account_id"], window_start, window_seconds, now
+        ),
+        max_session_seconds=max_sess,
+        free_limit_override=override,
     )
 
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
@@ -145,3 +145,228 @@ class Store:
                 )
                 .values(ended_at=now, stop_reason=reason)
             )
+
+    # --- admin: read models -----------------------------------------------
+    # These power the admin console. They touch only the opaque account_id,
+    # tier/entitlement fields and session timestamps -- never an identity
+    # (there is none stored), so the admin surface stays zero-PII (spec §4).
+
+    def account_exists(self, account_id: str) -> bool:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(accounts.c.account_id).where(accounts.c.account_id == account_id)
+            ).first()
+        return row is not None
+
+    def admin_stats(self, *, now: int, window_seconds: int) -> dict:
+        """Aggregate headline metrics for the dashboard."""
+        window_start = now - window_seconds
+        day_start = now - 24 * 3600
+        with self.engine.connect() as conn:
+            total_accounts = conn.execute(
+                select(func.count()).select_from(accounts)
+            ).scalar_one()
+            # A paid account is "active" only while its term is unexpired.
+            active_paid = conn.execute(
+                select(func.count()).select_from(accounts).where(
+                    accounts.c.tier == "paid",
+                    accounts.c.paid_expiry.isnot(None),
+                    accounts.c.paid_expiry > now,
+                )
+            ).scalar_one()
+            # Lapsed = tier still "paid" on the row but the term has run out.
+            lapsed_paid = conn.execute(
+                select(func.count()).select_from(accounts).where(
+                    accounts.c.tier == "paid",
+                    and_(
+                        accounts.c.paid_expiry.isnot(None),
+                        accounts.c.paid_expiry <= now,
+                    ),
+                )
+            ).scalar_one()
+            total_sessions = conn.execute(
+                select(func.count()).select_from(sessions)
+            ).scalar_one()
+            sessions_window = conn.execute(
+                select(func.count()).select_from(sessions).where(
+                    sessions.c.started_at >= window_start
+                )
+            ).scalar_one()
+            sessions_24h = conn.execute(
+                select(func.count()).select_from(sessions).where(
+                    sessions.c.started_at >= day_start
+                )
+            ).scalar_one()
+            open_sessions = conn.execute(
+                select(func.count()).select_from(sessions).where(
+                    sessions.c.ended_at.is_(None)
+                )
+            ).scalar_one()
+            seen_24h = conn.execute(
+                select(func.count()).select_from(accounts).where(
+                    accounts.c.last_seen >= day_start
+                )
+            ).scalar_one()
+            # Hourly session starts over the last 24h, for the dashboard chart.
+            buckets = [0] * 24
+            rows = conn.execute(
+                select(sessions.c.started_at).where(sessions.c.started_at >= day_start)
+            ).all()
+            for (started,) in rows:
+                idx = int((started - day_start) // 3600)
+                if 0 <= idx < 24:
+                    buckets[idx] += 1
+        active_free = int(total_accounts) - int(active_paid) - int(lapsed_paid)
+        return {
+            "total_accounts": int(total_accounts),
+            "active_paid": int(active_paid),
+            "lapsed_paid": int(lapsed_paid),
+            "active_free": int(active_free),
+            "seen_last_24h": int(seen_24h),
+            "total_sessions": int(total_sessions),
+            "sessions_in_window": int(sessions_window),
+            "sessions_last_24h": int(sessions_24h),
+            "open_sessions": int(open_sessions),
+            "sessions_hourly_24h": buckets,
+        }
+
+    def list_accounts(
+        self,
+        *,
+        query: Optional[str],
+        limit: int,
+        offset: int,
+        now: int,
+        window_seconds: int,
+    ) -> dict:
+        """Return a page of accounts (opaque ids) with per-account usage."""
+        window_start = now - window_seconds
+        in_window = (
+            select(
+                sessions.c.account_id.label("aid"),
+                func.count().label("cnt"),
+            )
+            .where(sessions.c.started_at >= window_start)
+            .group_by(sessions.c.account_id)
+            .subquery()
+        )
+        totals = (
+            select(
+                sessions.c.account_id.label("aid"),
+                func.count().label("cnt"),
+            )
+            .group_by(sessions.c.account_id)
+            .subquery()
+        )
+        joined = accounts.outerjoin(
+            in_window, accounts.c.account_id == in_window.c.aid
+        ).outerjoin(totals, accounts.c.account_id == totals.c.aid)
+        stmt = (
+            select(
+                accounts,
+                func.coalesce(in_window.c.cnt, 0).label("sessions_in_window"),
+                func.coalesce(totals.c.cnt, 0).label("sessions_total"),
+            )
+            .select_from(joined)
+        )
+        count_stmt = select(func.count()).select_from(accounts)
+        if query:
+            cond = accounts.c.account_id.like(f"{query}%")
+            stmt = stmt.where(cond)
+            count_stmt = count_stmt.where(cond)
+        stmt = stmt.order_by(accounts.c.last_seen.desc()).limit(limit).offset(offset)
+        with self.engine.connect() as conn:
+            total = conn.execute(count_stmt).scalar_one()
+            rows = conn.execute(stmt).all()
+        items = [dict(r._mapping) for r in rows]
+        return {"total": int(total), "items": items}
+
+    def recent_sessions(self, account_id: str, limit: int = 25) -> list:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(sessions)
+                .where(sessions.c.account_id == account_id)
+                .order_by(sessions.c.started_at.desc())
+                .limit(limit)
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def account_usage(self, account_id: str, *, now: int, window_seconds: int) -> dict:
+        window_start = now - window_seconds
+        with self.engine.connect() as conn:
+            in_window = conn.execute(
+                select(func.count())
+                .select_from(sessions)
+                .where(
+                    sessions.c.account_id == account_id,
+                    sessions.c.started_at >= window_start,
+                )
+            ).scalar_one()
+            total = conn.execute(
+                select(func.count())
+                .select_from(sessions)
+                .where(sessions.c.account_id == account_id)
+            ).scalar_one()
+            open_now = conn.execute(
+                select(func.count())
+                .select_from(sessions)
+                .where(
+                    sessions.c.account_id == account_id,
+                    sessions.c.ended_at.is_(None),
+                )
+            ).scalar_one()
+        return {
+            "sessions_in_window": int(in_window),
+            "sessions_total": int(total),
+            "open_sessions": int(open_now),
+        }
+
+    # --- admin: subscription + quota mutations ----------------------------
+
+    def revoke_paid(self, account_id: str) -> None:
+        """Drop an account back to the free tier, clearing its entitlement."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                accounts.update()
+                .where(accounts.c.account_id == account_id)
+                .values(
+                    tier="free",
+                    paid_expiry=None,
+                    activation_id=None,
+                    machine_fingerprint=None,
+                )
+            )
+
+    def set_paid_expiry(self, account_id: str, *, paid_expiry: int) -> None:
+        """Set/extend a paid term's expiry (keeps the account on the paid tier)."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                accounts.update()
+                .where(accounts.c.account_id == account_id)
+                .values(tier="paid", paid_expiry=paid_expiry)
+            )
+
+    def set_free_limit_override(self, account_id: str, value: Optional[int]) -> None:
+        """Override (or clear, with ``None``) this account's free session limit."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                accounts.update()
+                .where(accounts.c.account_id == account_id)
+                .values(free_limit_override=value)
+            )
+
+    def reset_quota_window(self, account_id: str, window_start: int) -> int:
+        """Delete this account's in-window session rows (frees every slot).
+
+        Returns the number of rows removed. This is how the admin "resets" a
+        free account's rolling-window usage -- the window count is authoritative,
+        so removing the in-window rows restores the full allowance.
+        """
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                sessions.delete().where(
+                    sessions.c.account_id == account_id,
+                    sessions.c.started_at >= window_start,
+                )
+            )
+        return int(result.rowcount or 0)

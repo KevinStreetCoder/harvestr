@@ -38,6 +38,10 @@ accounts = Table(
     Column("paid_expiry", BigInteger, nullable=True),  # epoch secs; NULL for free
     Column("activation_id", Text, nullable=True),
     Column("machine_fingerprint", Text, nullable=True),  # salted hash
+    # Admin override of the free session limit for this one account (spec §5 is
+    # the global default; this lets support grant/clamp a single account). NULL
+    # == use the service-wide default. Still zero-PII: it's an integer.
+    Column("free_limit_override", BigInteger, nullable=True),
     Column("created_at", BigInteger, nullable=False),
     Column("last_seen", BigInteger, nullable=False),
 )

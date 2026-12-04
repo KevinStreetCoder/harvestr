@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 420" fill="none" role="img" aria-label="An anonymous account with a masked identity card and a recovery key">
+  <defs>
+    <style>
+      .ln{stroke:#9a9186;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+      .gold{stroke:#e0a33b}
+      .teal{stroke:#4fa396}
+      .fgold{fill:#e0a33b}
+      .fgoldq{fill:#e0a33b;fill-opacity:.12}
+      .ftealq{fill:#4fa396;fill-opacity:.12}
+      .redact{fill:#9a9186;fill-opacity:.35}
+    </style>
+  </defs>
+
+  <ellipse cx="280" cy="372" rx="210" ry="18" class="fgoldq"/>
+
+  <!-- identity card, redacted -->
+  <rect x="64" y="86" width="300" height="196" rx="16" class="ln fgoldq"/>
+  <!-- masked avatar -->
+  <circle cx="134" cy="150" r="30" class="ln ftealq"/>
+  <circle cx="134" cy="142" r="11" class="ln"/>
+  <path d="M112 176 Q134 158 156 176" class="ln"/>
+  <!-- mask band -->
+  <path d="M108 140 L160 140" class="ln teal" stroke-width="7"/>
+  <!-- redacted fields -->
+  <rect x="186" y="122" width="150" height="12" rx="6" class="redact"/>
+  <rect x="186" y="146" width="116" height="12" rx="6" class="redact"/>
+  <rect x="186" y="170" width="134" height="12" rx="6" class="redact"/>
+  <!-- no-email / no-name stamp -->
+  <circle cx="280" cy="238" r="30" class="ln gold"/>
+  <line x1="260" y1="258" x2="300" y2="218" class="ln gold" stroke-width="3"/>
+  <path d="M266 232 L282 244 L296 226" class="ln gold" stroke-width="2.6" stroke-opacity=".5"/>
+
+  <!-- 24-word recovery key -->
+  <g transform="translate(360,150)">
+    <circle cx="40" cy="40" r="26" class="ln gold"/>
+    <circle cx="40" cy="40" r="9" class="ln"/>
+    <path d="M58 58 L120 120" class="ln gold" stroke-width="3"/>
+    <path d="M100 100 L116 84 M116 116 L132 100" class="ln gold" stroke-width="3"/>
+  </g>
+
+  <!-- phrase chips -->
+  <g class="ftealq" stroke="#4fa396" stroke-width="2">
+    <rect x="372" y="248" width="58" height="20" rx="8"/>
+    <rect x="438" y="248" width="46" height="20" rx="8"/>
+    <rect x="372" y="276" width="72" height="20" rx="8"/>
+    <rect x="452" y="276" width="40" height="20" rx="8"/>
+  </g>
+
+  <!-- particles -->
+  <circle cx="70" cy="320" r="4" class="fgold"/>
+  <circle cx="470" cy="110" r="4" class="fgold"/>
+  <circle cx="430" cy="340" r="3" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+</svg>

@@ -97,5 +97,33 @@
     catch (_) { toast("Copy failed, select and copy manually", "error"); }
   }
 
-  window.TroveUI = { icon, toast, setTheme, toggleTheme, btnBusy, fmtWhen, fmtDuration, escapeHtml, copyText };
+  // ── Signed-in reflection (client-only hint) ─────────────────────────────
+  // trove-account.js persists the account entropy under this localStorage key
+  // (with a legacy sessionStorage fallback). Its mere presence means this device
+  // holds an account key, so we can make the signed-in state obvious in the
+  // header and nudge the CTAs, without any key handling here (and without the
+  // key ever leaving the device).
+  function isSignedIn() {
+    try {
+      return !!(localStorage.getItem("trove-web-account") || sessionStorage.getItem("trove-web-account"));
+    } catch (_) { return false; }
+  }
+  function reflectAuth() {
+    const signed = isSignedIn();
+    document.body.classList.toggle("signed-in", signed);
+    const chip = document.getElementById("acct-chip");
+    if (chip) chip.classList.toggle("hidden", !signed);
+    if (signed) {
+      document.querySelectorAll("[data-cta-start]").forEach((el) => {
+        // Keep an arrow icon if the CTA had one; just swap the label text node.
+        const svg = el.querySelector("svg");
+        el.textContent = "Open my account ";
+        if (svg) el.appendChild(svg);
+        el.setAttribute("href", "/account");
+      });
+    }
+  }
+  document.addEventListener("DOMContentLoaded", reflectAuth);
+
+  window.TroveUI = { icon, toast, setTheme, toggleTheme, btnBusy, fmtWhen, fmtDuration, escapeHtml, copyText, reflectAuth, isSignedIn };
 })();

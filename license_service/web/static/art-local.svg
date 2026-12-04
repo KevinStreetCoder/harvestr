@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 400" fill="none" role="img" aria-label="Recordings written to your own disk, never uploaded to a cloud">
+  <defs>
+    <style>
+      .ln{stroke:#9a9186;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+      .gold{stroke:#e0a33b}
+      .teal{stroke:#4fa396}
+      .fgold{fill:#e0a33b}
+      .fgoldq{fill:#e0a33b;fill-opacity:.12}
+      .ftealq{fill:#4fa396;fill-opacity:.12}
+    </style>
+  </defs>
+
+  <ellipse cx="260" cy="356" rx="200" ry="17" class="fgoldq"/>
+
+  <!-- local drive -->
+  <rect x="132" y="232" width="256" height="110" rx="16" class="ln fgoldq"/>
+  <circle cx="340" cy="287" r="9" class="ln gold"/>
+  <line x1="168" y1="312" x2="256" y2="312" class="ln" stroke-opacity=".6"/>
+  <rect x="160" y="258" width="60" height="16" rx="6" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+
+  <!-- folder with lock sitting on the drive -->
+  <path d="M196 150 h52 l16 20 h60 a12 12 0 0 1 12 12 v44 a12 12 0 0 1 -12 12 h-128 a12 12 0 0 1 -12 -12 v-64 a12 12 0 0 1 12 -12 Z" class="ln ftealq"/>
+  <rect x="236" y="196" width="48" height="36" rx="7" class="ln gold fgoldq"/>
+  <path d="M246 196 v-8 a14 14 0 0 1 28 0 v8" class="ln gold"/>
+  <circle cx="260" cy="212" r="4" class="fgold"/>
+
+  <!-- crossed-out cloud (no upload) -->
+  <g transform="translate(330,70)">
+    <path d="M24 60 a22 22 0 0 1 4 -43 a28 28 0 0 1 52 8 a20 20 0 0 1 -4 35 Z" class="ln" stroke-opacity=".7"/>
+    <path d="M40 30 L18 52" class="ln gold" stroke-width="3"/>
+    <path d="M18 30 L40 52" class="ln gold" stroke-width="3"/>
+    <polyline points="52,74 52,96 44,88 M52,96 60,88" class="ln" stroke-opacity=".5"/>
+  </g>
+
+  <!-- upward upload arrow, blocked -->
+  <circle cx="110" cy="120" r="4" class="fgold"/>
+  <circle cx="430" cy="300" r="4" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+</svg>

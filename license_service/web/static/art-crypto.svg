@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 400" fill="none" role="img" aria-label="A non-custodial crypto invoice, nothing charged today">
+  <defs>
+    <style>
+      .ln{stroke:#9a9186;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+      .gold{stroke:#e0a33b}
+      .teal{stroke:#4fa396}
+      .fgold{fill:#e0a33b}
+      .fgoldq{fill:#e0a33b;fill-opacity:.12}
+      .ftealq{fill:#4fa396;fill-opacity:.12}
+    </style>
+  </defs>
+
+  <ellipse cx="260" cy="356" rx="200" ry="17" class="fgoldq"/>
+
+  <!-- invoice / QR card -->
+  <rect x="78" y="96" width="190" height="212" rx="16" class="ln fgoldq"/>
+  <line x1="78" y1="132" x2="268" y2="132" class="ln"/>
+  <rect x="98" y="110" width="70" height="12" rx="6" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+  <!-- QR glyph -->
+  <g class="gold" stroke-width="2.4" fill="none" stroke-linejoin="round">
+    <rect x="102" y="152" width="34" height="34" rx="4"/>
+    <rect x="114" y="164" width="10" height="10" class="fgold" stroke="none"/>
+    <rect x="210" y="152" width="34" height="34" rx="4"/>
+    <rect x="222" y="164" width="10" height="10" class="fgold" stroke="none"/>
+    <rect x="102" y="240" width="34" height="34" rx="4"/>
+    <rect x="114" y="252" width="10" height="10" class="fgold" stroke="none"/>
+  </g>
+  <g class="ln" stroke-opacity=".55">
+    <line x1="158" y1="156" x2="158" y2="186"/>
+    <line x1="180" y1="152" x2="180" y2="182"/>
+    <line x1="158" y1="210" x2="244" y2="210"/>
+    <line x1="170" y1="246" x2="170" y2="276"/>
+    <line x1="196" y1="240" x2="196" y2="270"/>
+    <line x1="220" y1="252" x2="244" y2="252"/>
+    <line x1="220" y1="272" x2="244" y2="272"/>
+  </g>
+
+  <!-- coin with shield (self-hosted, non-custodial) -->
+  <g transform="translate(300,150)">
+    <circle cx="80" cy="80" r="74" class="ln fgoldq"/>
+    <circle cx="80" cy="80" r="60" class="ln gold"/>
+    <!-- shield-key mark inside -->
+    <path d="M80 44 L108 54 V84 C108 106 80 118 80 118 C80 118 52 106 52 84 V54 Z" class="ln teal ftealq"/>
+    <circle cx="80" cy="78" r="8" class="ln gold"/>
+    <path d="M80 86 L80 100" class="ln gold" stroke-width="2.8"/>
+  </g>
+
+  <!-- "soon" clock -->
+  <g transform="translate(372,268)">
+    <circle cx="26" cy="26" r="24" class="ln teal fgoldq"/>
+    <path d="M26 12 L26 26 L37 33" class="ln gold" stroke-width="2.8"/>
+  </g>
+
+  <circle cx="300" cy="96" r="4" class="fgold"/>
+  <circle cx="470" cy="150" r="3" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+</svg>

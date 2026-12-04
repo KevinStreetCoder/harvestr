@@ -8,14 +8,45 @@ middle dots, no em/en dashes.
 
 The account pages do all key handling in the browser (``/static/trove-crypto.js``)
 so the seed never reaches the server; the admin pages gate on the admin token.
+
+Imagery is bundled locally under ``static/`` as original duotone SVG line art
+(privacy, data, locks, shields, devices) so the page is self-contained and
+works offline, with no scraped or third-party copyrighted images. Icons are
+inline stroke SVGs (an open Feather/Lucide-style set), never emoji or glyphs.
 """
 
 from __future__ import annotations
+
+from pathlib import Path as _Path
 
 # Keep in lockstep with webui.py's BRAND_* constants so a rename is one edit per
 # surface. (We can't import webui here -- importing it would start the recorder.)
 BRAND_NAME = "Trove"
 BRAND_TAGLINE = "CATCH EVERYTHING"
+
+# Cache-busting asset version. Browsers cache /static/* for 5 minutes, so after a
+# deploy a stale trove.css / *.js could linger. We stamp every static URL with a
+# version derived from the newest static file's mtime (recomputed at import, and
+# the server restarts on deploy), so a changed asset always refetches while an
+# unchanged one stays cached.
+_STATIC = _Path(__file__).resolve().parent / "static"
+
+
+def _asset_version() -> str:
+    try:
+        newest = max(p.stat().st_mtime_ns for p in _STATIC.glob("*") if p.is_file())
+        return str(newest)[-10:]
+    except Exception:
+        return "1"
+
+
+_ASSET_V = _asset_version()
+
+
+def _sv(path: str) -> str:
+    """Append the cache-busting version to a /static asset URL."""
+    sep = "&" if "?" in path else "?"
+    return f"{path}{sep}v={_ASSET_V}"
 
 # Capture mark: a stream flowing down into a vault/tray (same as webui.py).
 _LOGO_SVG = (
@@ -64,10 +95,48 @@ _THEME_TOGGLE = (
     '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>'
 )
 
+# A signed-in affordance in the header. Hidden by default; TroveUI.reflectAuth()
+# reveals it (and swaps "Start free" CTAs to "Open my account") when this device
+# holds an account key. Account presence is a local, client-only signal.
+_ACCT_CHIP = (
+    '<a class="acct-chip hidden" id="acct-chip" href="/account" aria-label="Your account">'
+    '<span class="dot"></span><span>Signed in</span></a>'
+)
+
+# ── Inline icon set (stroke SVG on currentColor; never emoji/glyphs) ──────────
+_ICON_PATHS = {
+    "shield": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    "key": '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
+    "download": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "server": '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>',
+    "coin": '<circle cx="12" cy="12" r="9"/><path d="M14.5 9.2a2.6 2.6 0 0 0-2.5-1.7c-1.4 0-2.5 1-2.5 2.2 0 2.9 5 1.4 5 4.3 0 1.2-1.1 2.2-2.5 2.2a2.6 2.6 0 0 1-2.5-1.7"/><line x1="12" y1="6" x2="12" y2="7.5"/><line x1="12" y1="16.5" x2="12" y2="18"/>',
+    "user": '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+    "record": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/>',
+    "folder": '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    "check": '<polyline points="20 6 9 17 4 12"/>',
+    "zap": '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    "eyeoff": '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+    "arrow": '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+    "chevron": '<polyline points="6 9 12 15 18 9"/>',
+}
+
+
+def _ic(name: str, cls: str = "", sw: str = "2") -> str:
+    p = _ICON_PATHS.get(name, "")
+    c = ("ic " + cls).strip()
+    return (
+        f'<svg class="{c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        f'stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{p}</svg>'
+    )
+
 
 def _nav(active: str) -> str:
+    # Public nav only. /admin is operator-only: reachable by direct URL, never
+    # advertised here or in the footer.
     items = [("/", "Home", "home"), ("/account", "Account", "account"),
-             ("/upgrade", "Pricing", "upgrade"), ("/admin", "Admin", "admin")]
+             ("/upgrade", "Pricing", "upgrade")]
     links = "".join(
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
         for href, label, key in items
@@ -85,7 +154,7 @@ def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head:
 <meta name="description" content="{BRAND_NAME} is an anonymous, self-hosted stream recorder. No email, no identity, crypto-only paid tier."/>
 <link rel="icon" href="{_FAVICON}"/>
 {_FONTS}
-<link rel="stylesheet" href="/static/trove.css"/>
+<link rel="stylesheet" href="{_sv('/static/trove.css')}"/>
 {_THEME_SCRIPT}
 {extra_head}
 </head>
@@ -100,64 +169,247 @@ def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head:
   </a>
   <div class="header-spacer"></div>
   {_nav(active)}
+  {_ACCT_CHIP}
   {_THEME_TOGGLE}
 </header>
 {body}
 <div id="toast-stack"></div>
-<script src="/static/trove-ui.js"></script>
+<script src="{_sv('/static/trove-ui.js')}"></script>
 {scripts}
 </body>
 </html>"""
 
 
-# ── Landing / onboarding ────────────────────────────────────────────────────
+# ── Landing / marketing ──────────────────────────────────────────────────────
+
+def _feature(icon: str, title: str, text: str) -> str:
+    return f"""<div class="feat-card">
+      <span class="feat-ic">{_ic(icon)}</span>
+      <h3>{title}</h3>
+      <p>{text}</p>
+    </div>"""
+
+
+def _step(num: str, icon: str, title: str, text: str) -> str:
+    return f"""<div class="step">
+      <div class="step-top"><span class="step-num">{num}</span>{_ic(icon, "step-ic")}</div>
+      <h3>{title}</h3>
+      <p>{text}</p>
+    </div>"""
+
+
+def _faq(q: str, a: str) -> str:
+    return f"""<details class="faq-item">
+      <summary>{q}{_ic("chevron", "faq-chev")}</summary>
+      <div class="faq-a">{a}</div>
+    </details>"""
+
 
 def landing_page() -> str:
+    features = "".join([
+        _feature("eyeoff", "Zero personal data",
+                 "Your account is a random key pair generated on your device. No email, no phone, nothing that ties a handle to you."),
+        _feature("key", "One recovery phrase",
+                 "A 24 word phrase is your only key. Keep it safe, we hold nothing to reset it, by design."),
+        _feature("download", "Files stay local",
+                 "Recordings are written to your own disk. Nothing is uploaded, hosted, indexed, or resold."),
+        _feature("server", "Honest metering",
+                 "The only thing our server counts is session starts per opaque handle. No model names, no URLs, no media."),
+        _feature("shield", "Self-hosted tool",
+                 "You run the recorder yourself. We sell the software, never the content, and never a shared library."),
+        _feature("coin", "Crypto, non-custodial",
+                 "The paid tier is billed in crypto through a self-hosted BTCPay invoice, so paying keeps you anonymous too."),
+    ])
+
+    steps = "".join([
+        _step("1", "user", "Create an anonymous account",
+              "Generate a key pair in your browser and save the recovery phrase. No sign-up form, no inbox."),
+        _step("2", "record", "Record the streams you choose",
+              "Point the recorder at the public streams you want to keep. The free pass runs 5 sessions every 24 hours."),
+        _step("3", "folder", "Keep the files on your disk",
+              "Captures land in your own folder. They never touch our servers, so only you ever have them."),
+    ])
+
+    anon_points = "".join(
+        f'<li>{_ic("check", "li-ic", "2.4")}<span>{t}</span></li>' for t in [
+            "On first run the app mints a random Account ID and a local key pair.",
+            "We can see usage per handle, never who the handle is.",
+            "No email, no phone, no name, nothing a processor or court could subpoena from us.",
+            "Lose the recovery phrase and the account is gone, we cannot reset what we never held.",
+        ]
+    )
+    local_points = "".join(
+        f'<li>{_ic("check", "li-ic", "2.4")}<span>{t}</span></li>' for t in [
+            "Captures are written straight to your own disk, in your own folder.",
+            "Our servers only ever handle licensing, account state, and usage counters.",
+            "No upload step, no hosting, no discovery of performers by us, ever.",
+            "The 1 hour free cap is enforced locally, the session count is the only server-side meter.",
+        ]
+    )
+
+    faqs = "".join([
+        _faq("Is recording streams legal?",
+             "Personal, offline recording of a public stream is widely treated as a grey area and rarely pursued. "
+             "Reselling or redistributing recordings is the clear violation, so " + BRAND_NAME + " deliberately has no "
+             "sharing, no shared library, and no way for us to publish anything. It is a tool you run for your own use."),
+        _faq("Can you see my recordings or who I record?",
+             "No. The recorder runs on your machine and writes to your disk. Our service stores only an opaque account id, "
+             "your license state, and a count of session starts. We never receive model names, URLs, IPs, or media."),
+        _faq("How is the account anonymous?",
+             "Your account is an Ed25519 key pair created in your browser. The private key never leaves your device, and the "
+             "account id is just an opaque handle. There is no email or identity attached to it on our side."),
+        _faq("What does the free pass include?",
+             "Five recording sessions every rolling 24 hours, each capped at one hour. The session count is metered on our "
+             "server so it stays honest, the one hour cap is enforced locally by the recorder."),
+        _faq("How will paid plans be billed?",
+             "The monthly plan will be paid in crypto via a self-hosted, non-custodial BTCPay invoice, so paying keeps you "
+             "anonymous. That checkout is a later phase, nothing is charged today, and your free account keeps working."),
+        _faq("What if I lose my recovery phrase?",
+             "There is no reset, by design. We hold no identity to verify you against, so anyone with the phrase controls the "
+             "account and losing it loses the account. Store it in a password manager or write it down."),
+    ])
+
     body = f"""
-<main class="container">
-  <section class="hero">
-    <h1>Record streams. Stay <span class="gold">anonymous</span>.</h1>
-    <p>{BRAND_NAME} runs on your machine and records the streams you choose. We never see a
-       recording, a model, or a name. Start free, no email, no card.</p>
-    <div class="cta">
-      <a class="btn primary lg" href="/account" id="cta-start">Start free</a>
-      <a class="btn ghost lg" href="/upgrade">See pricing</a>
+<main>
+  <section class="hero-wrap">
+    <div class="container hero-split">
+      <div class="hero-copy">
+        <span class="eyebrow">{_ic("lock", "", "2.2")} Anonymous, self-hosted recorder</span>
+        <h1>Record live streams. Stay <span class="gold">completely anonymous</span>.</h1>
+        <p class="lede">{BRAND_NAME} runs on your machine and records the streams you choose. We never see a
+          recording, a model, or a name. Start free, no email, no card.</p>
+        <div class="hero-cta">
+          <a class="btn primary lg cta-start" href="/account" data-cta-start>Start free {_ic("arrow", "", "2.4")}</a>
+          <a class="btn ghost lg" href="/upgrade">See pricing</a>
+        </div>
+        <div class="hero-note">{_ic("check", "", "2.4")} No email. No card. Runs entirely on your own machine.</div>
+      </div>
+      <div class="hero-media">
+        <img src="/static/art-hero.svg" alt="A recorder window capturing a live stream down into a local vault" width="640" height="480" loading="eager"/>
+      </div>
     </div>
   </section>
 
-  <section class="grid cols-3" aria-label="How it stays private">
-    <div class="card feature">
-      <svg class="feature-ic ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      <h3>Zero personal data</h3>
-      <p>Your account is a random key pair. No email, no phone, nothing that ties a handle to you.</p>
-    </div>
-    <div class="card feature">
-      <svg class="feature-ic ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-      <h3>One recovery phrase</h3>
-      <p>A 24 word phrase is your only key. Keep it safe; we hold nothing to reset it for you.</p>
-    </div>
-    <div class="card feature">
-      <svg class="feature-ic ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      <h3>Files stay local</h3>
-      <p>Recordings are written to your own disk. Nothing is uploaded, hosted, indexed, or resold.</p>
+  <section class="trust-band">
+    <div class="container trust-grid">
+      <div class="trust-item">{_ic("eyeoff")}<div><strong>0</strong><span>bytes of personal data</span></div></div>
+      <div class="trust-item">{_ic("clock")}<div><strong>5 / 24h</strong><span>free sessions, 1h each</span></div></div>
+      <div class="trust-item">{_ic("download")}<div><strong>100%</strong><span>files kept on your disk</span></div></div>
+      <div class="trust-item">{_ic("coin")}<div><strong>Crypto</strong><span>non-custodial paid tier</span></div></div>
     </div>
   </section>
 
-  <section class="card" style="margin-top:22px">
-    <h2>What the free pass gives you</h2>
-    <div class="grid cols-2">
-      <div class="callout info">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        <div><strong>5 recording sessions</strong> every rolling 24 hours, each capped at <strong>1 hour</strong>. The counter is on our server so it is honest; everything else is local.</div>
+  <section class="container section">
+    <div class="section-head">
+      <span class="eyebrow">Why {BRAND_NAME}</span>
+      <h2>Privacy is the architecture, not a setting</h2>
+      <p>Every design choice points the same way: we sell the tool, we never touch the content, and we keep
+        nothing that could identify you.</p>
+    </div>
+    <div class="feat-grid">{features}</div>
+  </section>
+
+  <section class="band">
+    <div class="container section">
+      <div class="section-head">
+        <span class="eyebrow">How it works</span>
+        <h2>Three steps, no account form</h2>
+        <p>From nothing to recording in under a minute, without handing over a single detail about yourself.</p>
       </div>
-      <div class="callout teal">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        <div><strong>Go unlimited</strong> with a subscription, paid in crypto so it stays anonymous. Removes the session count and the 1 hour cap.</div>
+      <div class="steps">{steps}</div>
+    </div>
+  </section>
+
+  <section class="container section">
+    <div class="split">
+      <div class="split-media">
+        <img src="/static/art-anon.svg" alt="An anonymous identity card with every field redacted, next to a recovery key" width="560" height="420" loading="lazy"/>
       </div>
+      <div class="split-copy">
+        <span class="eyebrow">{_ic("eyeoff", "", "2.2")} Anonymity</span>
+        <h2>Anonymous by construction, not by promise</h2>
+        <p>There is no account to deanonymize. The private key lives on your device and the only thing we ever
+          store against your handle is a session counter.</p>
+        <ul class="check-list">{anon_points}</ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="container section">
+      <div class="split reverse">
+        <div class="split-media">
+          <img src="/static/art-local.svg" alt="Recordings written to a local drive and folder, with cloud upload crossed out" width="520" height="400" loading="lazy"/>
+        </div>
+        <div class="split-copy">
+          <span class="eyebrow">{_ic("download", "", "2.2")} Local first</span>
+          <h2>Your recordings never leave your machine</h2>
+          <p>{BRAND_NAME} is the recorder you run yourself. Our servers only ever handle licensing and anonymous
+            usage counters, never a single frame of video.</p>
+          <ul class="check-list">{local_points}</ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section">
+    <div class="split">
+      <div class="split-media">
+        <img src="/static/art-crypto.svg" alt="A non-custodial crypto invoice with a coin and shield, marked coming soon" width="520" height="400" loading="lazy"/>
+      </div>
+      <div class="split-copy">
+        <span class="eyebrow">{_ic("coin", "", "2.2")} Pricing</span>
+        <h2>Free forever to start, crypto when you grow</h2>
+        <p>The free pass is metered and genuinely useful. When you need more, one simple plan removes the caps,
+          billed in crypto so it stays anonymous.</p>
+        <div class="price-mini">
+          <div class="price-mini-card">
+            <div class="pm-name">Free pass</div>
+            <div class="pm-price">$0</div>
+            <div class="pm-sub">5 sessions / 24h, 1h cap</div>
+          </div>
+          <div class="price-mini-card featured">
+            <div class="pm-name">Monthly</div>
+            <div class="pm-price">$12 <small>/ month</small></div>
+            <div class="pm-sub">Unlimited, crypto checkout coming soon</div>
+          </div>
+        </div>
+        <div class="hero-cta">
+          <a class="btn primary" href="/upgrade">See full pricing {_ic("arrow", "", "2.4")}</a>
+          <a class="btn ghost cta-start" href="/account" data-cta-start>Start free</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="container section narrow-section">
+      <div class="section-head">
+        <span class="eyebrow">FAQ</span>
+        <h2>Questions, answered straight</h2>
+      </div>
+      <div class="faq">{faqs}</div>
+    </div>
+  </section>
+
+  <section class="container section">
+    <div class="cta-band">
+      <div>
+        <h2>Start recording in under a minute</h2>
+        <p>No email, no card, no personal data. Create your anonymous account and keep what you capture.</p>
+      </div>
+      <a class="btn primary lg cta-start" href="/account" data-cta-start>Start free {_ic("arrow", "", "2.4")}</a>
     </div>
   </section>
 </main>
-<footer>{BRAND_NAME} is a tool you run yourself. We never host, store, index, or resell recordings. <a href="/admin">Operator console</a></footer>
+<footer>
+  <div class="foot-brand"><span class="logo-sm" aria-hidden="true">{_LOGO_SVG}</span> {BRAND_NAME}</div>
+  <p>{BRAND_NAME} is a tool you run yourself. We never host, store, index, or resell recordings.</p>
+  <nav class="foot-links">
+    <a href="/account">Account</a>
+    <a href="/upgrade">Pricing</a>
+  </nav>
+</footer>
 """
     return _shell(title=f"{BRAND_NAME}, anonymous stream recorder", body=body, active="home")
 
@@ -174,11 +426,16 @@ def account_page() -> str:
     <h2 class="page-title">Your anonymous account</h2>
     <p class="page-sub">No email, no card. One key pair, generated in your browser. The private key
        never leaves this device.</p>
-    <div class="card">
-      <h2>Create a new account</h2>
-      <p class="sub">We generate a key pair locally and show you a 24 word recovery phrase once.
-         That phrase is the only way back in.</p>
-      <button class="primary lg" id="btn-create">Create account</button>
+    <div class="card onboard-primary">
+      <div class="onboard-head">
+        <span class="onboard-ic"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+        <div>
+          <h2>Create a new account</h2>
+          <p class="sub">We generate a key pair locally and show you a 24 word recovery phrase once.
+             That phrase is the only way back in.</p>
+        </div>
+      </div>
+      <button class="primary lg block" id="btn-create">Create my anonymous account</button>
     </div>
     <div class="card">
       <h2>Recover an existing account</h2>
@@ -186,7 +443,7 @@ def account_page() -> str:
       <label class="field"><span>Recovery phrase</span>
         <textarea id="recover-phrase" placeholder="word1 word2 word3 ..." spellcheck="false"></textarea>
       </label>
-      <button class="ghost" id="btn-recover">Recover account</button>
+      <button class="ghost block" id="btn-recover">Recover account</button>
     </div>
   </section>
 
@@ -201,10 +458,14 @@ def account_page() -> str:
         <div>We cannot recover this for you. There is no email reset, by design.</div>
       </div>
       <div class="phrase-grid" id="phrase-grid"></div>
-      <div class="row">
-        <button class="ghost" id="btn-copy-phrase">Copy phrase</button>
-        <label class="row gap-sm" style="margin-left:auto;font-size:13px;color:var(--text-2)">
-          <input type="checkbox" id="phrase-ack" style="width:auto"/> I have saved it
+      <div class="row between" style="margin-top:14px">
+        <button class="ghost" id="btn-copy-phrase">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy phrase
+        </button>
+        <label class="checkbox">
+          <input type="checkbox" id="phrase-ack"/>
+          <span>I have saved it</span>
         </label>
       </div>
     </div>
@@ -255,9 +516,9 @@ def account_page() -> str:
 </main>
 """
     scripts = (
-        '<script src="/static/tweetnacl.min.js"></script>'
-        '<script src="/static/trove-crypto.js"></script>'
-        '<script src="/static/trove-account.js"></script>'
+        f'<script src="{_sv("/static/tweetnacl.min.js")}"></script>'
+        f'<script src="{_sv("/static/trove-crypto.js")}"></script>'
+        f'<script src="{_sv("/static/trove-account.js")}"></script>'
     )
     return _shell(title=f"{BRAND_NAME} account", body=body, active="account", scripts=scripts)
 
@@ -265,53 +526,79 @@ def account_page() -> str:
 # ── Upgrade / pricing ────────────────────────────────────────────────────────
 
 def upgrade_page() -> str:
+    # Exact supporting copy required by the product brief. Kept verbatim here and
+    # mirrored in the modal (trove-upgrade.js) so it is impossible to drift.
+    monthly_copy = (
+        "The monthly plan ($12 / month) will be paid in crypto via a self-hosted, non-custodial "
+        "BTCPay invoice. That checkout is a later phase, so nothing is charged today. Your free "
+        "account keeps working in the meantime."
+    )
+    check = _ic("check", "", "2.4")
     body = f"""
 <main class="container">
-  <h2 class="page-title">Pricing</h2>
-  <p class="page-sub">The free pass is metered. A subscription removes the caps. Paid plans are
-     billed in crypto so they stay anonymous.</p>
+  <div class="section-head" style="text-align:center;margin-top:8px">
+    <span class="eyebrow">Pricing</span>
+    <h2 class="page-title" style="margin:0 0 6px">Simple, anonymous pricing</h2>
+    <p class="page-sub" style="margin:0 auto;max-width:560px">The free pass is metered. One plan removes the caps,
+       billed in crypto so it stays anonymous.</p>
+  </div>
 
-  <div class="grid cols-3">
+  <div class="grid cols-2 pricing-grid">
     <div class="card plan">
       <h2>Free pass</h2>
       <div class="price">$0</div>
+      <p class="plan-sub">Everything you need to try {BRAND_NAME}, with no card and no email.</p>
       <ul>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>5 recording sessions / 24h</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>1 hour cap per session</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>No email, no card</li>
+        <li>{check}5 recording sessions / 24h</li>
+        <li>{check}1 hour cap per session</li>
+        <li>{check}No email, no card, no personal data</li>
+        <li>{check}Files stay on your own disk</li>
       </ul>
-      <a class="btn ghost block" href="/account">Start free</a>
+      <a class="btn ghost block cta-start" href="/account" data-cta-start>Start free</a>
     </div>
 
     <div class="card plan featured">
-      <span class="ribbon">Best value</span>
+      <span class="ribbon">Coming soon</span>
       <h2>Monthly</h2>
       <div class="price">$12 <small>/ month</small></div>
+      <p class="plan-sub">Unlimited recording, no session count, no 1 hour cap.</p>
       <ul>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Unlimited sessions</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>No 1 hour cap</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Crypto, non custodial</li>
+        <li>{check}Unlimited recording sessions</li>
+        <li>{check}No 1 hour cap per session</li>
+        <li>{check}Crypto, self-hosted and non-custodial</li>
+        <li>{check}Cancel any time, nothing auto-charges</li>
       </ul>
-      <button class="primary block" data-plan="monthly">Upgrade with crypto</button>
-    </div>
-
-    <div class="card plan">
-      <h2>Yearly</h2>
-      <div class="price">$108 <small>/ year</small></div>
-      <ul>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Everything in Monthly</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Two months free</li>
-        <li><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>One renewal a year</li>
-      </ul>
-      <button class="primary block" data-plan="yearly">Upgrade with crypto</button>
+      <button class="primary block" data-plan="monthly" disabled aria-disabled="true">Crypto checkout coming soon</button>
+      <p class="plan-foot">{_ic("clock", "", "2.2")} Payments are not live yet.</p>
     </div>
   </div>
 
-  <div class="card" style="margin-top:20px">
-    <div class="callout warn">
-      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      <div><strong>Payments are not live yet.</strong> Crypto checkout (self hosted BTCPay, non custodial)
-        lands in a later phase. The buttons below are a placeholder, they will not charge you.</div>
+  <div class="card coming-soon-note" style="margin-top:22px">
+    <div class="callout info">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      <div>{monthly_copy}</div>
+    </div>
+  </div>
+
+  <div class="section-head" style="text-align:center;margin-top:34px">
+    <span class="eyebrow">Good to know</span>
+    <h2>What a subscription changes</h2>
+  </div>
+  <div class="grid cols-3">
+    <div class="feat-card">
+      <span class="feat-ic">{_ic("zap")}</span>
+      <h3>Caps removed</h3>
+      <p>No more 5 sessions per 24 hours and no 1 hour cap. Record as much as you want.</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ic">{_ic("eyeoff")}</span>
+      <h3>Still anonymous</h3>
+      <p>Crypto billing means paying never attaches a name to your account on our side.</p>
+    </div>
+    <div class="feat-card">
+      <span class="feat-ic">{_ic("lock")}</span>
+      <h3>Non-custodial</h3>
+      <p>A self-hosted BTCPay invoice means we never hold funds and never run custody.</p>
     </div>
   </div>
 </main>
@@ -330,7 +617,7 @@ def upgrade_page() -> str:
   </div>
 </div>
 """
-    scripts = '<script src="/static/trove-upgrade.js"></script>'
+    scripts = f'<script src="{_sv("/static/trove-upgrade.js")}"></script>'
     return _shell(title=f"{BRAND_NAME} pricing", body=body, active="upgrade", scripts=scripts)
 
 
@@ -413,5 +700,5 @@ def admin_page() -> str:
   </div>
 </div>
 """
-    scripts = '<script src="/static/trove-admin.js"></script>'
+    scripts = f'<script src="{_sv("/static/trove-admin.js")}"></script>'
     return _shell(title=f"{BRAND_NAME} operator console", body=body, active="admin", scripts=scripts)

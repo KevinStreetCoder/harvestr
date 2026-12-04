@@ -1101,6 +1101,15 @@ INDEX_HTML = r"""
   .stat-box.good .value { color: var(--good); }
   .stat-box.bad .value { color: var(--bad); }
   .stat-box.warn .value { color: var(--warn); }
+  /* KPI trend sparklines: one subtle mini-chart per stat tile */
+  .kpi-spark { width: 100%; height: 22px; display: block; margin-top: 10px; opacity: .72; overflow: visible; }
+  .kpi-spark polyline { fill: none; stroke-width: 1.4px; stroke-linecap: round; stroke-linejoin: round;
+                        vector-effect: non-scaling-stroke; }
+  .kpi-spark.s-accent polyline { stroke: var(--accent); }
+  .kpi-spark.s-good   polyline { stroke: var(--good); }
+  .kpi-spark.s-teal   polyline { stroke: var(--purple); }
+  .kpi-spark.s-warn   polyline { stroke: var(--warn); }
+  .kpi-spark.s-mut    polyline { stroke: var(--text-3); }
 
   /* RAG health light */
   .health-pill { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px;
@@ -1122,6 +1131,16 @@ INDEX_HTML = r"""
   .mon-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-3); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
   .mon-cur { color: var(--accent); font-weight: 700; text-transform: none; letter-spacing: 0; font-size: 13px; }
   .mon-spark { width: 100%; height: 46px; display: block; }
+  .mon-spark polyline { vector-effect: non-scaling-stroke; }
+  /* Throughput chart legend (network vs write, two colored series) */
+  .mon-title.wrap { flex-wrap: wrap; row-gap: 5px; }
+  .spark-legend { margin-left: auto; display: flex; gap: 12px; flex-wrap: wrap; }
+  .spark-legend .lg { display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
+                      text-transform: none; letter-spacing: 0; color: var(--text-3); font-weight: 500; }
+  .spark-legend .lg i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
+  .spark-legend .lg b { color: var(--text); font-weight: 600; }
+  .spark-legend .lg-net i { background: var(--purple); }
+  .spark-legend .lg-wr  i { background: var(--accent); }
   .mon-sub { font-size: 11.5px; color: var(--text-3); margin-top: 6px; }
   .mon-vpn { font-size: 12.5px; line-height: 1.65; }
   .mon-vpn b { color: var(--text); } .mon-vpn .muted { color: var(--text-3); }
@@ -2427,20 +2446,33 @@ INDEX_HTML = r"""
     </div>
     <!-- Live stats strip -->
     <div class="stats">
-      <div class="stat-box"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-running">…</div><div class="label">Polling</div></div>
-      <div class="stat-box good"><div class="value" id="live-stat-recording">…</div><div class="label">Recording now</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-speed">…</div><div class="label"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 3v14M6 11l6 6 6-6"/></svg> Network</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-avgspeed">…</div><div class="label">Avg network</div></div>
-      <div class="stat-box warn"><div class="value" id="live-stat-size">…</div><div class="label">Recorded size</div></div>
-      <div class="stat-box" id="live-stat-disk-box"><div class="value" id="live-stat-disk">…</div><div class="label" id="live-stat-disk-label">Free on disk</div></div>
+      <div class="stat-box"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div>
+        <svg class="kpi-spark s-accent" id="kspark-total" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-running">…</div><div class="label">Polling</div>
+        <svg class="kpi-spark s-accent" id="kspark-running" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box good"><div class="value" id="live-stat-recording">…</div><div class="label">Recording now</div>
+        <svg class="kpi-spark s-good" id="kspark-recording" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-speed">…</div><div class="label"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 3v14M6 11l6 6 6-6"/></svg> Network</div>
+        <svg class="kpi-spark s-teal" id="kspark-speed" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-avgspeed">…</div><div class="label">Avg network</div>
+        <svg class="kpi-spark s-teal" id="kspark-avgspeed" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box warn"><div class="value" id="live-stat-size">…</div><div class="label">Recorded size</div>
+        <svg class="kpi-spark s-warn" id="kspark-size" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
+      <div class="stat-box" id="live-stat-disk-box"><div class="value" id="live-stat-disk">…</div><div class="label" id="live-stat-disk-label">Free on disk</div>
+        <svg class="kpi-spark s-mut" id="kspark-disk" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg></div>
     </div>
 
     <!-- Monitor widgets: sparkline + VPN + per-site dots -->
     <div class="mon-row">
       <div class="mon-card">
-        <div class="mon-title">Write speed <span id="mon-spark-cur" class="mon-cur"></span></div>
+        <div class="mon-title wrap">Throughput
+          <span class="spark-legend">
+            <span class="lg lg-net"><i></i>Network <b id="mon-net-cur">…</b></span>
+            <span class="lg lg-wr"><i></i>Write <b id="mon-wr-cur">…</b></span>
+          </span>
+        </div>
         <svg id="mon-sparkline" class="mon-spark" viewBox="0 0 300 46" preserveAspectRatio="none">
+          <polyline id="mon-spark-net" fill="none" stroke="var(--purple)" stroke-width="1.6" points=""></polyline>
           <polyline id="mon-spark-line" fill="none" stroke="var(--accent)" stroke-width="1.6" points=""></polyline>
         </svg>
         <div class="mon-sub" id="mon-continuity">…</div>
@@ -4208,6 +4240,7 @@ function _liveApplyStats(s) {
     else { badge.hidden = true; }
   }
   try { _liveApplyMonitor(s); } catch (_) {}
+  try { _kpiPush(s); } catch (_) {}
 }
 
 // Compact duration formatter (uptime, disk-full ETA)
@@ -4219,6 +4252,44 @@ function durHuman(sec) {
   const h = sec / 3600;
   if (h < 48) return (h < 10 ? h.toFixed(1) : Math.round(h)) + 'h';
   return Math.round(h / 24) + 'd';
+}
+
+// ── KPI tile sparklines ────────────────────────────────────────────────
+// Each stat tile carries a small trend line. The backend only ships history
+// for throughput, so we accumulate every tile's value client-side as summaries
+// arrive (speed is seeded once from server history so it isn't blank on load).
+const _KPI_KEYS = ['total', 'running', 'recording', 'speed', 'avgspeed', 'size', 'disk'];
+window._kpiHist = window._kpiHist || {};
+function _drawSpark(id, arr) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const line = el.querySelector('polyline');
+  if (!line) return;
+  const a = (arr && arr.length >= 2) ? arr : (arr && arr.length ? [arr[0], arr[0]] : [0, 0]);
+  const max = Math.max(1, ...a), n = a.length;
+  // 0-based scale keeps the trend honest (a near-flat line reads as "stable").
+  line.setAttribute('points', a.map((v, i) =>
+    ((i / (n - 1)) * 100).toFixed(1) + ',' + (21 - (Math.max(0, v) / max) * 20).toFixed(1)).join(' '));
+}
+function _kpiPush(s) {
+  const nb = (s.network_bps != null ? s.network_bps : s.download_bps) || 0;
+  const na = (s.network_bps_avg != null ? s.network_bps_avg : s.download_bps_avg) || 0;
+  const v = {
+    total: s.total || 0, running: s.running || 0, recording: s.recording || 0,
+    speed: nb, avgspeed: na, size: s.total_bytes || 0, disk: s.disk_free_bytes || 0,
+  };
+  const H = window._kpiHist;
+  if (!H._seeded) {
+    H._seeded = true;
+    const nh = (s.network_hist && s.network_hist.length) ? s.network_hist : (s.speed_hist || []);
+    if (nh.length) H.speed = nh.slice(-60);
+  }
+  _KPI_KEYS.forEach(k => {
+    const a = H[k] || (H[k] = []);
+    a.push(v[k]);
+    if (a.length > 60) a.splice(0, a.length - 60);
+    _drawSpark('kspark-' + k, a);
+  });
 }
 
 // ── Monitor widgets: sparkline / continuity / per-site / alerts / top / RED alert
@@ -4302,16 +4373,38 @@ function renderAlerts() {
 }
 
 function _liveApplyMonitor(s) {
-  // Speed sparkline
+  // Throughput chart: network (off-the-wire) + write (disk) as two series on a
+  // shared scale, distinct colors. network_hist is used when the backend sends
+  // it; otherwise we accumulate the polled network rate client-side.
   try {
-    const cur = document.getElementById('mon-spark-cur');
-    if (cur) cur.textContent = (s.download_bps > 0 ? bytesHuman(s.download_bps) + '/s' : '');
-    const hist = s.speed_hist || [], line = document.getElementById('mon-spark-line');
-    if (line && hist.length > 1) {
-      const max = Math.max(1, ...hist), n = hist.length;
-      line.setAttribute('points', hist.map((v, i) =>
-        ((i / (n - 1)) * 300).toFixed(1) + ',' + (44 - (v / max) * 42).toFixed(1)).join(' '));
+    const nb = (s.network_bps != null ? s.network_bps : s.download_bps) || 0;
+    const wb = s.download_bps || 0;
+    const nc = document.getElementById('mon-net-cur');
+    const wc = document.getElementById('mon-wr-cur');
+    if (nc) nc.textContent = (nb > 0 ? bytesHuman(nb) + '/s' : '0 B/s');
+    if (wc) wc.textContent = (wb > 0 ? bytesHuman(wb) + '/s' : '0 B/s');
+    let net = (s.network_hist && s.network_hist.length) ? s.network_hist.slice() : [];
+    if (!net.length) {
+      const acc = window._netAccum || (window._netAccum = []);
+      acc.push(Math.max(0, nb));
+      if (acc.length > 64) acc.splice(0, acc.length - 64);
+      net = acc;
     }
+    const wr = s.speed_hist || [];
+    const max = Math.max(1, ...net, ...wr);  // shared scale so the two are comparable
+    const setLine = (id, hist) => {
+      const line = document.getElementById(id);
+      if (!line) return;
+      if (hist.length > 1) {
+        const n = hist.length;
+        line.setAttribute('points', hist.map((v, i) =>
+          ((i / (n - 1)) * 300).toFixed(1) + ',' + (44 - (Math.max(0, v) / max) * 42).toFixed(1)).join(' '));
+      } else {
+        line.setAttribute('points', '');
+      }
+    };
+    setLine('mon-spark-net', net);
+    setLine('mon-spark-line', wr);
   } catch (_) {}
   // Continuity
   try {

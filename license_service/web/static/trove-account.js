@@ -1,10 +1,14 @@
 /* Account page: anonymous onboarding + status. All key handling is local
- * (trove-crypto.js); the seed lives only in memory + sessionStorage on this
- * device and is never sent to the server. */
+ * (trove-crypto.js); the seed lives only on this device and is never sent to
+ * the server. It is persisted in localStorage so an existing account on this
+ * device keeps you signed in across tabs and restarts (the create/recover
+ * forms only ever show when there is NO local account). This is the user's own
+ * key, on the user's own machine, exactly like the desktop app, and it still
+ * never leaves the device. */
 (function () {
   "use strict";
   const { toast, btnBusy, fmtWhen, fmtDuration, copyText } = window.TroveUI;
-  const SS_KEY = "trove-web-account"; // sessionStorage: entropy (base64url)
+  const SS_KEY = "trove-web-account"; // localStorage: entropy (base64url)
 
   let account = null;      // current in-memory account (has _secretKey)
   let pendingPhrase = null; // account awaiting phrase acknowledgement
@@ -16,10 +20,12 @@
   }
 
   function saveSession(acct) {
-    try { sessionStorage.setItem(SS_KEY, acct._entropyB64); } catch (_) {}
+    try { localStorage.setItem(SS_KEY, acct._entropyB64); } catch (_) {}
     if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
   }
   function clearSession() {
+    try { localStorage.removeItem(SS_KEY); } catch (_) {}
+    // Clear a legacy sessionStorage copy from older builds too.
     try { sessionStorage.removeItem(SS_KEY); } catch (_) {}
     if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
   }
@@ -72,6 +78,22 @@
   async function refreshStatus() {
     const ov = await loadOverview();
     if (ov) renderStatus(ov);
+  }
+
+  // Signed-in, but the metering service could not be reached right now. We still
+  // have a valid local account, so show the status view (never the create/
+  // recover forms) with what we know locally and let the user Refresh.
+  function renderStatusOffline() {
+    $("st-account-id").textContent = account.accountId;
+    const pill = $("st-tier-pill");
+    pill.className = "pill"; pill.innerHTML = '<span class="dot"></span>Signed in';
+    $("card-free").classList.add("hidden");
+    $("kv-expiry").style.display = "none";
+    $("st-tier").textContent = "waiting for service";
+    $("st-cap").textContent = "1h 0m per session";
+    $("st-lastseen").textContent = "service unreachable, tap Refresh";
+    $("btn-upgrade").classList.remove("hidden");
+    show("view-status");
   }
 
   // ── Flows ───────────────────────────────────────────────────────────────
@@ -132,13 +154,24 @@
   // ── Boot ────────────────────────────────────────────────────────────────
   async function boot() {
     let entropyB64 = null;
-    try { entropyB64 = sessionStorage.getItem(SS_KEY); } catch (_) {}
+    // Prefer the persisted account; fall back to a legacy sessionStorage copy.
+    try { entropyB64 = localStorage.getItem(SS_KEY) || sessionStorage.getItem(SS_KEY); } catch (_) {}
     if (entropyB64) {
       try {
         account = await window.TroveCrypto.accountFromEntropyB64(entropyB64);
-        const ov = await loadOverview();
-        if (ov) { renderStatus(ov); return; }
-      } catch (_) { clearSession(); }
+      } catch (_) {
+        // Only a genuinely corrupt stored value (not a usable key) is cleared.
+        clearSession(); account = null;
+      }
+      if (account) {
+        // We have a valid local account: show the signed-in status, never the
+        // create/recover forms. A transient metering failure keeps us signed in.
+        if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
+        let ov = null;
+        try { ov = await loadOverview(); } catch (_) { ov = null; }
+        if (ov) renderStatus(ov); else renderStatusOffline();
+        return;
+      }
     }
     show("view-welcome");
   }

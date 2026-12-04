@@ -17,10 +17,36 @@ inline stroke SVGs (an open Feather/Lucide-style set), never emoji or glyphs.
 
 from __future__ import annotations
 
+from pathlib import Path as _Path
+
 # Keep in lockstep with webui.py's BRAND_* constants so a rename is one edit per
 # surface. (We can't import webui here -- importing it would start the recorder.)
 BRAND_NAME = "Trove"
 BRAND_TAGLINE = "CATCH EVERYTHING"
+
+# Cache-busting asset version. Browsers cache /static/* for 5 minutes, so after a
+# deploy a stale trove.css / *.js could linger. We stamp every static URL with a
+# version derived from the newest static file's mtime (recomputed at import, and
+# the server restarts on deploy), so a changed asset always refetches while an
+# unchanged one stays cached.
+_STATIC = _Path(__file__).resolve().parent / "static"
+
+
+def _asset_version() -> str:
+    try:
+        newest = max(p.stat().st_mtime_ns for p in _STATIC.glob("*") if p.is_file())
+        return str(newest)[-10:]
+    except Exception:
+        return "1"
+
+
+_ASSET_V = _asset_version()
+
+
+def _sv(path: str) -> str:
+    """Append the cache-busting version to a /static asset URL."""
+    sep = "&" if "?" in path else "?"
+    return f"{path}{sep}v={_ASSET_V}"
 
 # Capture mark: a stream flowing down into a vault/tray (same as webui.py).
 _LOGO_SVG = (
@@ -128,7 +154,7 @@ def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head:
 <meta name="description" content="{BRAND_NAME} is an anonymous, self-hosted stream recorder. No email, no identity, crypto-only paid tier."/>
 <link rel="icon" href="{_FAVICON}"/>
 {_FONTS}
-<link rel="stylesheet" href="/static/trove.css"/>
+<link rel="stylesheet" href="{_sv('/static/trove.css')}"/>
 {_THEME_SCRIPT}
 {extra_head}
 </head>
@@ -148,7 +174,7 @@ def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head:
 </header>
 {body}
 <div id="toast-stack"></div>
-<script src="/static/trove-ui.js"></script>
+<script src="{_sv('/static/trove-ui.js')}"></script>
 {scripts}
 </body>
 </html>"""
@@ -417,7 +443,7 @@ def account_page() -> str:
       <label class="field"><span>Recovery phrase</span>
         <textarea id="recover-phrase" placeholder="word1 word2 word3 ..." spellcheck="false"></textarea>
       </label>
-      <button class="ghost" id="btn-recover">Recover account</button>
+      <button class="ghost block" id="btn-recover">Recover account</button>
     </div>
   </section>
 
@@ -432,10 +458,14 @@ def account_page() -> str:
         <div>We cannot recover this for you. There is no email reset, by design.</div>
       </div>
       <div class="phrase-grid" id="phrase-grid"></div>
-      <div class="row">
-        <button class="ghost" id="btn-copy-phrase">Copy phrase</button>
-        <label class="row gap-sm" style="margin-left:auto;font-size:13px;color:var(--text-2)">
-          <input type="checkbox" id="phrase-ack" style="width:auto"/> I have saved it
+      <div class="row between" style="margin-top:14px">
+        <button class="ghost" id="btn-copy-phrase">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy phrase
+        </button>
+        <label class="checkbox">
+          <input type="checkbox" id="phrase-ack"/>
+          <span>I have saved it</span>
         </label>
       </div>
     </div>
@@ -486,9 +516,9 @@ def account_page() -> str:
 </main>
 """
     scripts = (
-        '<script src="/static/tweetnacl.min.js"></script>'
-        '<script src="/static/trove-crypto.js"></script>'
-        '<script src="/static/trove-account.js"></script>'
+        f'<script src="{_sv("/static/tweetnacl.min.js")}"></script>'
+        f'<script src="{_sv("/static/trove-crypto.js")}"></script>'
+        f'<script src="{_sv("/static/trove-account.js")}"></script>'
     )
     return _shell(title=f"{BRAND_NAME} account", body=body, active="account", scripts=scripts)
 
@@ -587,7 +617,7 @@ def upgrade_page() -> str:
   </div>
 </div>
 """
-    scripts = '<script src="/static/trove-upgrade.js"></script>'
+    scripts = f'<script src="{_sv("/static/trove-upgrade.js")}"></script>'
     return _shell(title=f"{BRAND_NAME} pricing", body=body, active="upgrade", scripts=scripts)
 
 
@@ -670,5 +700,5 @@ def admin_page() -> str:
   </div>
 </div>
 """
-    scripts = '<script src="/static/trove-admin.js"></script>'
+    scripts = f'<script src="{_sv("/static/trove-admin.js")}"></script>'
     return _shell(title=f"{BRAND_NAME} operator console", body=body, active="admin", scripts=scripts)

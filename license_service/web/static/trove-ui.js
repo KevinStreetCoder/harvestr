@@ -98,12 +98,15 @@
   }
 
   // ── Signed-in reflection (client-only hint) ─────────────────────────────
-  // trove-account.js stores the account entropy under this sessionStorage key.
-  // Its mere presence means this device holds an account key, so we can make the
-  // signed-in state obvious in the header and nudge the CTAs, without any key
-  // handling here (and without the key ever leaving the device).
+  // trove-account.js persists the account entropy under this localStorage key
+  // (with a legacy sessionStorage fallback). Its mere presence means this device
+  // holds an account key, so we can make the signed-in state obvious in the
+  // header and nudge the CTAs, without any key handling here (and without the
+  // key ever leaving the device).
   function isSignedIn() {
-    try { return !!sessionStorage.getItem("trove-web-account"); } catch (_) { return false; }
+    try {
+      return !!(localStorage.getItem("trove-web-account") || sessionStorage.getItem("trove-web-account"));
+    } catch (_) { return false; }
   }
   function reflectAuth() {
     const signed = isSignedIn();

@@ -17,12 +17,26 @@ inline stroke SVGs (an open Feather/Lucide-style set), never emoji or glyphs.
 
 from __future__ import annotations
 
+import os as _os
 from pathlib import Path as _Path
 
 # Keep in lockstep with webui.py's BRAND_* constants so a rename is one edit per
 # surface. (We can't import webui here -- importing it would start the recorder.)
 BRAND_NAME = "Trove"
 BRAND_TAGLINE = "CATCH EVERYTHING"
+
+# ── Distribution / download config (single source of truth) ───────────────────
+# The packaged, signed installer is produced by a separate workstream. Until a
+# real build exists, DOWNLOAD_URL is empty, and the /download page shows a clean
+# "coming soon" state plus run-from-source instructions as the interim path.
+#
+# To ship a real installer later it is a one-line change: set TROVE_DOWNLOAD_URL
+# (and optionally TROVE_APP_VERSION) in the environment, or edit the fallback
+# below. Nothing else needs to change. REPO_URL is the public source repo used
+# for the run-from-source fallback and is swappable the same way.
+DOWNLOAD_URL = _os.environ.get("TROVE_DOWNLOAD_URL", "").strip()
+APP_VERSION = _os.environ.get("TROVE_APP_VERSION", "").strip() or "0.1.0-beta"
+REPO_URL = _os.environ.get("TROVE_REPO_URL", "").strip() or "https://github.com/KevinStreetCoder/harvestr"
 
 # Cache-busting asset version. Browsers cache /static/* for 5 minutes, so after a
 # deploy a stale trove.css / *.js could linger. We stamp every static URL with a
@@ -141,7 +155,12 @@ def _nav(active: str) -> str:
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
         for href, label, key in items
     )
-    return f'<nav class="header-nav">{links}</nav>'
+    # "Download" only shows once this device holds an account key. It is always in
+    # the markup (server has no auth signal) and revealed by TroveUI.reflectAuth()
+    # toggling body.signed-in; see the `.nav-download` rule in trove.css.
+    dl_cls = "nav-download" + (" active" if active == "download" else "")
+    download = f'<a href="/download" class="{dl_cls}">Download</a>'
+    return f'<nav class="header-nav">{links}{download}</nav>'
 
 
 def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head: str = "") -> str:
@@ -491,6 +510,15 @@ def account_page() -> str:
       </div>
     </div>
 
+    <a class="card dl-cta" href="/download">
+      <span class="dl-cta-ic">""" + _ic("download") + """</span>
+      <span class="dl-cta-text">
+        <strong>Get the Trove app</strong>
+        <span>Download the recorder and run it on your machine. Your anonymous license activates it.</span>
+      </span>
+      <span class="dl-cta-arrow">""" + _ic("arrow", "", "2.4") + """</span>
+    </a>
+
     <div class="card" id="card-free">
       <h2>Free pass usage</h2>
       <p class="sub">5 sessions per rolling 24 hours, each capped at 1 hour.</p>
@@ -619,6 +647,129 @@ def upgrade_page() -> str:
 """
     scripts = f'<script src="{_sv("/static/trove-upgrade.js")}"></script>'
     return _shell(title=f"{BRAND_NAME} pricing", body=body, active="upgrade", scripts=scripts)
+
+
+# ── Download / get the app ────────────────────────────────────────────────────
+
+def download_page() -> str:
+    # The download control has two states, driven entirely by DOWNLOAD_URL:
+    #   * empty  -> a packaged build is not published yet: a disabled "coming
+    #               soon" button + run-from-source fallback below.
+    #   * set    -> a real, direct download link (versioned) goes live with no
+    #               other change.
+    if DOWNLOAD_URL:
+        download_control = (
+            f'<a class="btn primary block lg" href="{DOWNLOAD_URL}" download rel="nofollow">'
+            f'{_ic("download", "", "2.4")} Download {BRAND_NAME} {APP_VERSION}</a>'
+            f'<p class="plan-foot">{_ic("shield", "", "2.2")} Signed Windows build. Runs entirely on your machine.</p>'
+        )
+    else:
+        download_control = (
+            '<button class="primary block lg" disabled aria-disabled="true">'
+            f'{_ic("download", "", "2.4")} Packaged installer, coming soon</button>'
+            f'<p class="plan-foot">{_ic("clock", "", "2.2")} A signed Windows build is being packaged now. '
+            'Use the run from source steps below in the meantime.</p>'
+        )
+
+    steps = "".join([
+        _step("1", "download", "Get the app",
+              "Download the packaged " + BRAND_NAME + " build, or clone the source. One tool, no setup form, nothing to sign up for again."),
+        _step("2", "server", "Run it on your machine",
+              "Launch " + BRAND_NAME + " locally. It opens its dashboard in your browser, exactly like the self-hosted recorder it is. Recordings write straight to your own disk."),
+        _step("3", "key", "Your license activates it",
+              "Sign in with your recovery phrase. Your anonymous license unlocks the recorder, and the private key never leaves your device."),
+    ])
+
+    src_caption = (
+        "Have Python installed? You can run " + BRAND_NAME + " from source today. Clone the public "
+        "repository and launch the local dashboard. The same anonymous account signs you in."
+    )
+
+    body = f"""
+<main class="container narrow">
+  <div class="section-head" style="margin-bottom:22px">
+    <span class="eyebrow">{_ic("download", "", "2.2")} Get the app</span>
+    <h2 class="page-title" style="margin:0 0 6px">Download {BRAND_NAME}, run it yourself</h2>
+    <p class="page-sub" style="margin:0">{BRAND_NAME} is a tool you run on your own machine. You download it,
+       launch it locally, and your anonymous license activates it. We never host, store, or see a single recording.</p>
+  </div>
+
+  <!-- Signed-in account band (revealed by trove-download.js) -->
+  <a class="card dl-acct hidden" id="dl-acct" href="/account">
+    <span class="dl-acct-ic">{_ic("user")}</span>
+    <span class="dl-acct-text">
+      <span class="dl-acct-label">This download is tied to your account</span>
+      <span class="dl-acct-id mono" id="dl-acct-id"></span>
+    </span>
+    <span class="pill free" id="dl-tier-pill"><span class="dot"></span>Free pass</span>
+  </a>
+
+  <!-- Not signed in yet -->
+  <div class="card callout info dl-signin hidden" id="dl-signin">
+    {_ic("info")}
+    <div>You can download {BRAND_NAME} without an account, but your anonymous license is what unlocks it.
+      <a href="/account" class="gold">Create your free account</a> first, it takes under a minute.</div>
+  </div>
+
+  <div class="card dl-download">
+    <div class="dl-download-head">
+      <span class="dl-badge">{_ic("record")}</span>
+      <div>
+        <h2 style="margin:0">{BRAND_NAME} for Windows</h2>
+        <p class="sub" style="margin:4px 0 0">Self-contained build. Bundles the recorder and its tooling, launches the
+           local dashboard in your browser.</p>
+      </div>
+    </div>
+    {download_control}
+  </div>
+
+  <div class="section-head" style="margin:38px 0 22px">
+    <span class="eyebrow">How activation works</span>
+    <h2 style="font-size:clamp(22px,3vw,28px);margin:0 0 10px">Download, run, unlock</h2>
+    <p style="color:var(--text-2);font-size:var(--fs-lg);margin:0">Three steps, all on your machine. Nothing about you
+       leaves it.</p>
+  </div>
+  <div class="steps">{steps}</div>
+
+  <div class="card" style="margin-top:28px">
+    <div class="dl-download-head" style="margin-bottom:12px">
+      <span class="dl-badge"><span class="dl-badge-tint">{_ic("folder")}</span></span>
+      <div>
+        <h2 style="margin:0">Run from source</h2>
+        <p class="sub" style="margin:4px 0 0">{src_caption}</p>
+      </div>
+    </div>
+    <div class="row between" style="margin-bottom:8px">
+      <span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Terminal</span>
+      <button class="ghost xs" onclick="TroveUI.copyText(document.getElementById('dl-src-cmds').textContent.trim())">
+        {_ic("copy", "", "2")} Copy
+      </button>
+    </div>
+    <pre class="code-block" id="dl-src-cmds">git clone {REPO_URL}.git
+cd harvestr
+start-harvestr.bat</pre>
+    <div class="callout info" style="margin-top:14px">
+      {_ic("lock")}
+      <div>Running from source is the same anonymous, local-only tool. Your key stays on your device and nothing is
+        uploaded. The packaged installer just saves you the setup.</div>
+    </div>
+  </div>
+
+  <div class="cta-band" style="margin-top:34px">
+    <div>
+      <h2>Not set up yet?</h2>
+      <p>Create your anonymous account first, then come back here to grab the app.</p>
+    </div>
+    <a class="btn primary lg cta-start" href="/account" data-cta-start>Create free account {_ic("arrow", "", "2.4")}</a>
+  </div>
+</main>
+"""
+    scripts = (
+        f'<script src="{_sv("/static/tweetnacl.min.js")}"></script>'
+        f'<script src="{_sv("/static/trove-crypto.js")}"></script>'
+        f'<script src="{_sv("/static/trove-download.js")}"></script>'
+    )
+    return _shell(title=f"Get the {BRAND_NAME} app", body=body, active="download", scripts=scripts)
 
 
 # ── Admin console ─────────────────────────────────────────────────────────────

@@ -560,3 +560,57 @@ footer a:hover { color: var(--text); }
 .onboard-ic .ic { width: 20px; height: 20px; }
 .onboard-head h2 { margin: 2px 0 0; }
 .onboard-head .sub { margin: 6px 0 0; }
+
+/* ── Download / get-the-app surfaces ─────────────────────────────────────── */
+/* "Download" nav link: present in markup, revealed once this device holds an
+   account key (TroveUI.reflectAuth toggles body.signed-in). */
+.header-nav a.nav-download { display: none; }
+body.signed-in .header-nav a.nav-download { display: block; }
+
+/* Status-page CTA card (a card that is a link). */
+a.dl-cta {
+  display: flex; align-items: center; gap: 14px; text-decoration: none;
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+a.dl-cta:hover { text-decoration: none; border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-2)); }
+a.dl-cta .dl-cta-ic { width: 40px; height: 40px; border-radius: var(--r-md); flex: 0 0 auto;
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-2)); color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center; }
+a.dl-cta .dl-cta-ic .ic { width: 20px; height: 20px; }
+a.dl-cta .dl-cta-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+a.dl-cta .dl-cta-text strong { color: var(--text); font-size: 14.5px; font-weight: 600; }
+a.dl-cta .dl-cta-text span { color: var(--text-2); font-size: 12.5px; line-height: 1.45; }
+a.dl-cta .dl-cta-arrow { margin-left: auto; color: var(--accent); flex: 0 0 auto; }
+a.dl-cta .dl-cta-arrow .ic { width: 18px; height: 18px; }
+@media (prefers-reduced-motion: reduce) { a.dl-cta { transition: none; } }
+
+/* Download page: signed-in account band. */
+a.dl-acct { display: flex; align-items: center; gap: 13px; text-decoration: none; margin-bottom: 18px; }
+a.dl-acct:hover { text-decoration: none; border-color: var(--border-2); }
+.dl-acct-ic { width: 38px; height: 38px; border-radius: var(--r-md); flex: 0 0 auto;
+  background: color-mix(in srgb, var(--purple) 15%, var(--bg-2)); color: var(--purple);
+  display: inline-flex; align-items: center; justify-content: center; }
+.dl-acct-ic .ic { width: 19px; height: 19px; }
+.dl-acct-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dl-acct-label { color: var(--text-2); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+.dl-acct-id { color: var(--text); font-size: 13.5px; }
+.dl-acct .pill { margin-left: auto; flex: 0 0 auto; }
+
+/* Download page: the sign-in hint styled as a card-sized callout. */
+.card.dl-signin { margin-bottom: 18px; }
+
+/* Download card header (icon badge + title). */
+.dl-download-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }
+.dl-badge { width: 44px; height: 44px; border-radius: var(--r-md); flex: 0 0 auto;
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-2)); color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center; }
+.dl-badge .ic { width: 22px; height: 22px; }
+.dl-badge .dl-badge-tint { color: var(--purple); display: inline-flex; }
+.dl-badge:has(.dl-badge-tint) { background: color-mix(in srgb, var(--purple) 15%, var(--bg-2)); }
+
+/* Monospace command block. */
+.code-block { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: 13px 15px; margin: 0; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-2);
+  line-height: 1.85; overflow-x: auto; white-space: pre; }

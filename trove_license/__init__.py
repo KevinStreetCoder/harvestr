@@ -35,6 +35,7 @@ from .entitlements import (
     OFFLINE_GRACE_SECONDS,
 )
 from .fingerprint import machine_fingerprint
+from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .tokens import Entitlement, TokenError, verify_token
 from . import mnemonic
 
@@ -49,6 +50,8 @@ __all__ = [
     "verify_token",
     "machine_fingerprint",
     "mnemonic",
+    "Preferences",
+    "PREFERENCE_DEFAULTS",
     "FREE_SESSION_LIMIT",
     "FREE_WINDOW_SECONDS",
     "MAX_SESSION_SECONDS",

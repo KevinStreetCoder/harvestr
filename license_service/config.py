@@ -71,6 +71,12 @@ class Settings:
     admin_token: str = ""
     log_level: str = "INFO"
     log_json: bool = True
+    # Rate limiting (high-load / abuse protection, spec §9.1). In-memory only;
+    # 0 disables a limiter. Generous defaults so normal clients never hit them.
+    rl_account_max: int = 120
+    rl_account_window: int = 60
+    rl_ip_max: int = 300
+    rl_ip_window: int = 60
 
     @property
     def public_key_b64(self) -> str:
@@ -100,6 +106,10 @@ class Settings:
             admin_token=os.environ.get("TROVE_ADMIN_TOKEN", "").strip(),
             log_level=os.environ.get("TROVE_LOG_LEVEL", "INFO"),
             log_json=os.environ.get("TROVE_LOG_JSON", "1") not in ("0", "false", "False"),
+            rl_account_max=int(os.environ.get("TROVE_RL_ACCOUNT_MAX", "120")),
+            rl_account_window=int(os.environ.get("TROVE_RL_ACCOUNT_WINDOW", "60")),
+            rl_ip_max=int(os.environ.get("TROVE_RL_IP_MAX", "300")),
+            rl_ip_window=int(os.environ.get("TROVE_RL_IP_WINDOW", "60")),
         )
 
 

@@ -148,6 +148,9 @@ header {
   min-width: 0; overflow-wrap: anywhere;
 }
 .card + .card { margin-top: 18px; }
+/* A page-level action button or button row that follows a card needs breathing
+   room above it, so it never sits flush against the card's bottom edge. */
+.card + button, .card + .btn, .card + .row { margin-top: 18px; }
 @media (max-width: 560px) { .card { padding: 15px 16px; } }
 .card h2 {
   margin: 0 0 12px 0; font-size: 13px; font-weight: 600;

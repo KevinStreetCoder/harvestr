@@ -36,6 +36,17 @@ python -c "from license_service import _crypto as c; print(c.b64u_encode(c.gen_p
 
 ## Without Docker
 
+No Docker and no admin? Use the portable-Postgres dev stack (downloads deps as a
+local wheelhouse + a portable PostgreSQL, inits a disposable cluster, migrates):
+
+```bash
+python scripts/devstack.py setup     # one-time: deps + portable Postgres + migrate
+python scripts/devstack.py serve     # http://127.0.0.1:8900
+python scripts/devstack.py test      # full suite against the local Postgres
+```
+
+See [DEVSTACK.md](DEVSTACK.md). Or wire it up by hand against any Postgres:
+
 ```bash
 pip install -r requirements.txt
 export TROVE_DATABASE_URL="postgresql+psycopg://trove:trove@localhost:5432/trove"

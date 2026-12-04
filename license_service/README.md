@@ -54,6 +54,41 @@ alembic upgrade head
 uvicorn --factory license_service.app:create_app --host 127.0.0.1 --port 8900
 ```
 
+## Website (account + admin UI)
+
+The service also serves the Trove website on the same port, so `devstack.py serve`
+brings up the API **and** both UIs together on `:8900`:
+
+| Path | What |
+|---|---|
+| `/` | Landing + anonymous onboarding |
+| `/account` | Create account (shows the BIP39 phrase once), status, quota meter |
+| `/upgrade` | Subscription plans; the crypto-checkout CTA is a Phase-3 **stub** |
+| `/admin` | Operator console (stats, account search, subscription + quota management) |
+
+The account pages do **all** key handling in the browser
+([`web/static/trove-crypto.js`](web/static/trove-crypto.js), vendored tweetnacl):
+the seed never reaches the server, which only ever sees the same Ed25519-signed
+requests the desktop app sends. The only new account-facing endpoint is
+`GET /account/overview` (signed, read-only) for the status page.
+
+The admin console is gated by `TROVE_ADMIN_TOKEN` (a shared operator secret,
+sent as `X-Trove-Admin-Token` or `Authorization: Bearer …`), a **different trust
+domain** from account keypairs. It operates only on opaque `account_id`s, tiers,
+entitlements and usage, never identities. Admin API:
+
+```
+GET  /admin/api/stats                              aggregate metrics
+GET  /admin/api/accounts?query=&limit=&offset=     list accounts (by opaque id)
+GET  /admin/api/accounts/{id}                      detail: entitlement + usage + recent sessions
+POST /admin/api/accounts/{id}/subscription         {action: grant|extend|revoke, days}
+POST /admin/api/accounts/{id}/quota                {action: set_limit|clear_limit|reset, limit}
+```
+
+`devstack.py serve` sets a stable dev admin token automatically (persisted at
+`<devstack>/admin_token.txt`) and prints it on startup; override with
+`TROVE_ADMIN_TOKEN`.
+
 ## Migrations (Alembic)
 
 The DB URL comes from `$TROVE_DATABASE_URL` / `$DATABASE_URL` (never from
@@ -86,6 +121,7 @@ If `TROVE_TEST_DATABASE_URL` is unset and Docker is present, the suite uses
 |---|---|---|
 | `TROVE_DATABASE_URL` / `DATABASE_URL` | *(required)* | SQLAlchemy URL, e.g. `postgresql+psycopg://trove:trove@localhost:5432/trove` |
 | `TROVE_SERVICE_PRIVKEY` | *(auto)* | base64url Ed25519 seed; set for a stable key |
+| `TROVE_ADMIN_TOKEN` | *(empty)* | admin-console secret; **unset disables** `/admin` + `/admin/api/*` (403) |
 | `TROVE_DB_POOL_SIZE` / `TROVE_DB_MAX_OVERFLOW` | `5` / `10` | SQLAlchemy connection pool |
 | `TROVE_FREE_LIMIT` | `5` | free sessions per rolling window |
 | `TROVE_FREE_WINDOW` | `86400` | rolling window (seconds) |

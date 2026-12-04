@@ -221,13 +221,27 @@ def serve(p: dict) -> None:
         from license_service import _crypto as c  # type: ignore
 
         p["keyfile"].write_text(c.b64u_encode(c.gen_private_seed()), encoding="utf-8")
+    # A stable local admin token so the admin console works out of the box in
+    # dev. Persist it next to the signing key; override with TROVE_ADMIN_TOKEN.
+    admin_token = os.environ.get("TROVE_ADMIN_TOKEN")
+    if not admin_token:
+        tok_file = p["keyfile"].parent / "admin_token.txt"
+        if not tok_file.exists():
+            import secrets
+
+            tok_file.write_text(secrets.token_hex(16), encoding="utf-8")
+        admin_token = tok_file.read_text(encoding="utf-8").strip()
     env = {
         **os.environ,
         "PYTHONPATH": str(REPO_ROOT),
         "TROVE_DATABASE_URL": db_url(),
         "TROVE_SERVICE_PRIVKEY": p["keyfile"].read_text(encoding="utf-8").strip(),
+        "TROVE_ADMIN_TOKEN": admin_token,
     }
     print(f"== serving on http://127.0.0.1:8900 (DB {db_url()}) ==")
+    print("   website : http://127.0.0.1:8900/            (anonymous onboarding + status)")
+    print("   admin   : http://127.0.0.1:8900/admin       (operator console)")
+    print(f"   admin token: {admin_token}")
     run([sys.executable, "-m", "uvicorn", "--factory",
          "license_service.app:create_app", "--host", "127.0.0.1", "--port", "8900"],
         cwd=str(REPO_ROOT), env=env)

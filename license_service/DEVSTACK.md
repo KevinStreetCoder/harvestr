@@ -15,6 +15,9 @@ Two ways to run the license service against a **real PostgreSQL** locally:
 python license_service/scripts/devstack.py setup
 
 # run the service (foreground) on http://127.0.0.1:8900
+# serves the API + the website (/ , /account, /upgrade) + the admin console (/admin).
+# a stable dev admin token is auto-created at <dest>/admin_token.txt and printed
+# on startup (override with $TROVE_ADMIN_TOKEN); you need it to sign in at /admin.
 python license_service/scripts/devstack.py serve
 
 # run the full test suite against the local Postgres

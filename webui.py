@@ -1010,6 +1010,23 @@ INDEX_HTML = r"""
   button.primary:disabled:hover, button.danger:disabled:hover,
   button.success:disabled:hover, button.warn:disabled:hover { filter: none; }
   button.xs { padding: 4px 9px; font-size: 11px; border-radius: var(--r-sm); gap: 4px; }
+  /* Inline loading + success/error flash for async actions */
+  .btn-spin { width: 13px; height: 13px; border-radius: 50%; flex: 0 0 auto; display: inline-block;
+              border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+              border-top-color: currentColor; animation: spin .7s linear infinite; }
+  button.is-loading { cursor: wait; pointer-events: none; }
+  button.is-loading .ic { opacity: 1; }
+  button.flash-ok  { animation: flash-ok .6s var(--ease); }
+  button.flash-err { animation: flash-err .55s var(--ease); }
+  @keyframes flash-ok  { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 60%, transparent); }
+                         45% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--good) 30%, transparent); }
+                         100% { box-shadow: 0 0 0 0 transparent; } }
+  @keyframes flash-err { 0%, 100% { transform: translateX(0); }
+                         20% { transform: translateX(-3px); } 60% { transform: translateX(3px); } 80% { transform: translateX(-2px); } }
+  @media (prefers-reduced-motion: reduce) {
+    button.flash-ok, button.flash-err { animation: none; }
+    .btn-spin { animation-duration: 1.3s; }
+  }
 
   input[type="text"], input[type="password"], input[type="number"], textarea, select {
     width: 100%; background: var(--input-bg); color: var(--text);
@@ -1729,8 +1746,8 @@ INDEX_HTML = r"""
   .live-card .state-label.bad { color: var(--bad); }
   .live-card .state-label.text-3 { color: var(--text-3); }
   .live-card .meta { font-size: 11.5px; color: var(--text-3); font-family: "JetBrains Mono", monospace; }
-  .live-card .actions { display: flex; gap: 6px; margin-top: 12px; }
-  .live-card .actions button { flex: 1; padding: 6px 8px; }
+  .live-card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .live-card .actions button { flex: 1 1 64px; padding: 6px 8px; }
   .live-card .actions button.icon-only { flex: 0 0 34px; padding: 6px; }
   .live-card .actions button svg { width: 12px; height: 12px; }
 
@@ -1747,6 +1764,22 @@ INDEX_HTML = r"""
     box-shadow: inset 0 -42px 30px -26px var(--card-bot);
   }
   .live-card .hero.small { height: 52px; }
+  /* Live preview gently zooms on hover (card clips the overflow) */
+  .live-card .hero { transition: transform .5s var(--ease); }
+  .live-card:hover .hero { transform: scale(1.045); }
+  /* Flash a card when the backend reports its state changed between polls */
+  .live-card.just-changed { animation: card-flash 1.1s var(--ease); }
+  @keyframes card-flash { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+                          45% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 26%, transparent); }
+                          100% { box-shadow: 0 0 0 0 transparent; } }
+  .live-card.rec-started { animation: rec-flash 1.5s var(--ease); }
+  @keyframes rec-flash { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 65%, transparent); }
+                         50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--good) 28%, transparent); }
+                         100% { box-shadow: 0 0 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) {
+    .live-card:hover .hero { transform: none; }
+    .live-card.just-changed, .live-card.rec-started { animation: none; }
+  }
 
   /* Badges row under status */
   .live-card .badges {
@@ -2753,7 +2786,7 @@ INDEX_HTML = r"""
 
     <div class="livesettings-actions">
       <button class="ghost" onclick="closeLiveSettings()">Cancel</button>
-      <button class="primary" onclick="saveLiveSettings()">Save live settings</button>
+      <button class="primary" onclick="saveLiveSettings(event)">Save live settings</button>
     </div>
   </div>
 </div>
@@ -2811,14 +2844,14 @@ INDEX_HTML = r"""
           <input id="net-vpn-rotate-cd" type="number" min="0" placeholder="300"/>
         </div>
         <p class="muted" id="net-vpn-clistatus" style="font-size:12px; margin:6px 0 0;"></p>
-        <button class="ghost xs" onclick="rotateNow()" style="margin-top:8px;" data-tip="Force-switch the Mullvad exit now; active recordings ride through the gap">Rotate exit now</button>
+        <button class="ghost xs" onclick="rotateNow(event)" style="margin-top:8px;" data-tip="Force-switch the Mullvad exit now; active recordings ride through the gap">Rotate exit now</button>
       </div>
     </div>
 
     <div class="livesettings-actions">
       <button class="ghost" onclick="resetNetSettings()" style="margin-right:auto;" data-tip="Reset all fields to the shipped defaults">Reset to defaults</button>
       <button class="ghost" onclick="closeNetSettings()">Cancel</button>
-      <button class="primary" onclick="saveNetSettings()">Save network settings</button>
+      <button class="primary" onclick="saveNetSettings(event)">Save network settings</button>
     </div>
   </div>
 </div>
@@ -3358,7 +3391,8 @@ function closeLiveSettings(e) {
   if (e && e.target && e.target.id !== 'livesettings-modal') return;
   document.getElementById('livesettings-modal').classList.remove('show');
 }
-async function saveLiveSettings() {
+async function saveLiveSettings(ev) {
+  const done = btnBusy(ev);
   const g = (id) => document.getElementById(id);
   // Deliberately sends ONLY the fields this modal owns. Other live.* keys
   // (notably disabled_sites, written by the per-site toggles) are preserved
@@ -3401,6 +3435,7 @@ async function saveLiveSettings() {
   } catch (e) {
     errMsg = (e && e.message) || String(e);
   }
+  done(savedOK);
   if (savedOK) {
     try { _config = merged; } catch(_) {}
     try { toast('Live settings saved', 'success'); } catch(_) {}
@@ -3488,7 +3523,8 @@ function _netCollect() {
     },
   };
 }
-async function saveNetSettings() {
+async function saveNetSettings(ev) {
+  const done = btnBusy(ev);
   const payload = _netCollect();
   let ok = false, err = '';
   try {
@@ -3499,6 +3535,7 @@ async function saveNetSettings() {
     ok = r.ok;
     if (!r.ok) err = 'HTTP ' + r.status + ' ' + r.statusText;
   } catch (e) { err = (e && e.message) || String(e); }
+  done(ok);
   if (ok) {
     try { toast('Network settings saved, VPN applied live, proxy on next (re)start', 'success'); } catch(_){}
     try { closeNetSettings(); } catch(_){}
@@ -3511,10 +3548,11 @@ function resetNetSettings() {
   _netFill(d.site_proxies || {}, d.vpn || {});
   try { toast('Reset to defaults, click Save to apply', 'info'); } catch(_){}
 }
-async function rotateNow() {
+async function rotateNow(ev) {
   let proceed = true;
   try { proceed = await confirmDialog('Rotate the Mullvad exit now? Active recordings ride through the ~10s gap (same file, no split).'); } catch(_) { proceed = true; }
   if (!proceed) return;
+  const done = btnBusy(ev);
   let ok = false, err = '', resp = null;
   try {
     const r = await fetch('/api/live/netconfig/rotate', {method: 'POST'});
@@ -3522,6 +3560,7 @@ async function rotateNow() {
     try { resp = await r.json(); } catch(_){}
     if (!r.ok) err = (resp && resp.error) || ('HTTP ' + r.status);
   } catch (e) { err = (e && e.message) || String(e); }
+  done(ok);
   if (ok) { try { toast('Rotating Mullvad exit… (~10 to 30s, recordings ride through)', 'info'); } catch(_){} }
   else    { try { toast('Rotate failed: ' + err, 'error'); } catch(_){} }
 }
@@ -4177,9 +4216,9 @@ async function liveRefresh() {
 // the full liveRefresh and the lightweight liveSummaryRefresh.
 function _liveApplyStats(s) {
   s = s || {};
-  document.getElementById('live-stat-total').textContent = s.total ?? 0;
-  document.getElementById('live-stat-running').textContent = s.running ?? 0;
-  document.getElementById('live-stat-recording').textContent = s.recording ?? 0;
+  animateNum(document.getElementById('live-stat-total'), s.total ?? 0);
+  animateNum(document.getElementById('live-stat-running'), s.running ?? 0);
+  animateNum(document.getElementById('live-stat-recording'), s.recording ?? 0);
   document.getElementById('live-stat-size').textContent = bytesHuman(s.total_bytes || 0);
   { const sp = document.getElementById('live-stat-speed');
     const nb = (s.network_bps != null ? s.network_bps : s.download_bps);  // true off-the-wire rate; fall back to write speed
@@ -4554,8 +4593,71 @@ function liveSetSort(mode) {
   renderLiveModels();
 }
 
+// Inline button loading: swap the clicked button for a spinner while an async
+// action runs, then flash success/error. Pass the click `event` from onclick.
+// Returns a done(ok) callback; call it exactly once when the action settles.
+function btnBusy(ev) {
+  const b = ev && (ev.currentTarget || (ev.target && ev.target.closest && ev.target.closest('button')));
+  if (!b || b._busy) return function () {};
+  b._busy = true;
+  const html = b.innerHTML, w = b.offsetWidth;
+  b.style.minWidth = w + 'px';
+  b.classList.add('is-loading'); b.setAttribute('aria-busy', 'true');
+  b.innerHTML = '<span class="btn-spin" aria-hidden="true"></span>';
+  let done = false;
+  return function (ok) {
+    if (done) return; done = true; b._busy = false;
+    b.classList.remove('is-loading'); b.removeAttribute('aria-busy');
+    b.innerHTML = html;
+    b.classList.add(ok === false ? 'flash-err' : 'flash-ok');
+    setTimeout(function () { b.classList.remove('flash-ok', 'flash-err'); b.style.minWidth = ''; }, 680);
+  };
+}
+
+// Count-up tween for a stat tile when its integer value changes.
+function animateNum(el, to) {
+  if (!el) return;
+  to = Math.round(to || 0);
+  const from = parseInt((el.textContent || '').replace(/[^0-9-]/g, ''), 10);
+  if (!isFinite(from) || from === to ||
+      Math.abs(to - from) > 500 ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+    el.textContent = to; return;
+  }
+  const start = performance.now(), dur = 420;
+  (function step(now) {
+    const t = Math.min(1, (now - start) / dur);
+    el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) requestAnimationFrame(step);
+  })(start);
+}
+
+// Public stream/profile URL per site, so a card can link out to the live page.
+const SITE_URL = {
+  stripchat: 'https://stripchat.com/{u}', chaturbate: 'https://chaturbate.com/{u}/',
+  bongacams: 'https://bongacams.com/{u}', cam4: 'https://www.cam4.com/{u}',
+  camsoda: 'https://www.camsoda.com/{u}', myfreecams: 'https://profiles.myfreecams.com/{u}',
+  camscom: 'https://www.cams.com/{u}', amateurtv: 'https://en.amateur.tv/{u}',
+  cherrytv: 'https://cherry.tv/{u}', flirt4free: 'https://www.flirt4free.com/?model={u}',
+  streamate: 'https://www.streamate.com/cam/{u}/', manyvids: 'https://www.manyvids.com/Profile/{u}/',
+  dreamcam: 'https://dreamcam.com/{u}', xlovecam: 'https://xlovecam.com/en/model/{u}',
+  fanslylive: 'https://fansly.com/{u}', tango: 'https://www.tango.me/{u}',
+};
+function _streamUrl(m) {
+  const slug = ((m.site_slug || m.site || '') + '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const tmpl = SITE_URL[slug];
+  return (tmpl && m.username) ? tmpl.replace('{u}', encodeURIComponent(m.username)) : '';
+}
+async function copyText(txt, ev) {
+  const done = btnBusy(ev);
+  try { await navigator.clipboard.writeText(txt); done(true); try { toast('Copied ' + txt); } catch (_) {} }
+  catch (_) { done(false); try { toast('Could not copy', 'error'); } catch (_) {} }
+}
+
 function renderLiveModels() {
   const root = document.getElementById('live-models');
+  // Previous per-model state, to flash cards whose status/recording changed.
+  const _prev = window._prevModelState || null;
   let models = [...(_liveSnapshot.models || [])];
   const filter = document.getElementById('live-filter').value.toLowerCase();
   const siteF = document.getElementById('live-site-filter').value;
@@ -4595,6 +4697,12 @@ function renderLiveModels() {
     const cls = [];
     if (m.recording) cls.push('recording');
     if (m.status === 'PUBLIC') cls.push('live-now');
+    // Flash when the backend reports a real change since the last poll.
+    if (_prev && _prev[m.key]) {
+      const p = _prev[m.key];
+      if (!p.recording && m.recording) cls.push('rec-started');
+      else if (p.status !== m.status) cls.push('just-changed');
+    }
     if (m.status === 'ERROR' || m.status === 'NOTEXIST' || m.status === 'DELETED') cls.push('error-state');
     if (!m.running && (m.status === 'OFFLINE' || m.status === 'NOTRUNNING')) cls.push('paused-state');
     const size = m.size_bytes ? bytesHuman(m.size_bytes) : '…';
@@ -4664,39 +4772,54 @@ function renderLiveModels() {
     let actions = '';
     if (m.running) {
       actions = `
-        <button class="warn" onclick="livePause('${u}','${s}')"
+        <button class="warn" onclick="livePause('${u}','${s}',event)"
                 data-tip="Pause polling (can resume later)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="4" x2="6" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/></svg>
           Pause
         </button>
-        <button class="danger" onclick="liveStop('${u}','${s}')"
+        <button class="danger" onclick="liveStop('${u}','${s}',event)"
                 data-tip="Stop + close any active recording">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
           Stop
         </button>`;
     } else {
       actions = `
-        <button class="success" onclick="liveStart('${u}','${s}')"
+        <button class="success" onclick="liveStart('${u}','${s}',event)"
                 data-tip="Resume polling">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
           Start
         </button>`;
     }
+    // Open the model's public live page (known sites only).
+    const streamUrl = _streamUrl(m);
+    if (streamUrl) {
+      actions += `
+      <button class="ghost icon-only" onclick="window.open('${streamUrl}','_blank','noopener')"
+              data-tip="Open ${s} live page in a new tab" aria-label="Open stream page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+      </button>`;
+    }
     // Folder, opens live_dir/<user> [SITE]/ in explorer
     actions += `
-      <button class="ghost icon-only" onclick="liveOpenFolder('${u}','${escapeHtml(m.site_slug || m.site)}')"
+      <button class="ghost icon-only" onclick="liveOpenFolder('${u}','${escapeHtml(m.site_slug || m.site)}',event)"
               data-tip="Open recordings folder on disk" aria-label="Open folder">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      </button>`;
+    // Copy the username to the clipboard.
+    actions += `
+      <button class="ghost icon-only" onclick="copyText('${u}',event)"
+              data-tip="Copy username" aria-label="Copy username">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
       </button>`;
     // Repair, checks every recorded file in this model's folder, fixes
     // what it can (remux or re-encode) and flags the hopeless ones.
     actions += `
-      <button class="ghost icon-only" onclick="liveRepair('${u}','${s}')"
+      <button class="ghost icon-only" onclick="liveRepair('${u}','${s}',event)"
               data-tip="Check + repair recordings (ffprobe validate, ffmpeg fix)" aria-label="Repair recordings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
       </button>`;
     actions += `
-      <button class="ghost icon-only" onclick="liveRemove('${u}','${s}')"
+      <button class="ghost icon-only" onclick="liveRemove('${u}','${s}',event)"
               data-tip="Remove from tracking (X)" aria-label="Remove">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>`;
@@ -4752,6 +4875,15 @@ function renderLiveModels() {
       </div>`;
     }
   }).join('');
+
+  // Remember current state so the NEXT snapshot can flash only real changes.
+  // Updated for every tracked model (not just the filtered subset), and set to
+  // the current snapshot each render, so a filter-only re-render never flashes.
+  try {
+    const ns = {};
+    (_liveSnapshot.models || []).forEach(m => { ns[m.key] = { status: m.status, recording: m.recording }; });
+    window._prevModelState = ns;
+  } catch (_) {}
 }
 
 function _flagEmoji(cc) {
@@ -4845,12 +4977,14 @@ async function liveAdd() {
   }
   try { btn.disabled = false; btn.innerHTML = orig; } catch(_){}
 }
-async function liveRemove(username, site) {
+async function liveRemove(username, site, ev) {
   if (!await confirmDialog(
         `Stop tracking <b>${escapeHtml(username)}</b> on <b>${escapeHtml(site)}</b>? Existing recorded files stay on disk.`,
         {title: 'Remove live model', tone: 'warn',
          confirmLabel: 'Remove', cancelLabel: 'Keep'})) return;
+  const done = btnBusy(ev);
   const res = await apiPostOk('/api/live/remove', {username, site});
+  done(res.ok);
   if (res.ok) {
     try { toast(`Removed ${username}`); } catch(_){}
     _liveLocalPatch(username, site, () => false);
@@ -4859,8 +4993,10 @@ async function liveRemove(username, site) {
     try { toast('Error: ' + res.error, 'error'); } catch(_){}
   }
 }
-async function liveStart(username, site) {
+async function liveStart(username, site, ev) {
+  const done = btnBusy(ev);
   const res = await apiPostOk('/api/live/start', {username, site});
+  done(res.ok);
   if (res.ok) {
     try { toast(`Started ${username}`, 'success'); } catch(_){}
     _liveLocalPatch(username, site, m => { m.running = true; });
@@ -4869,8 +5005,10 @@ async function liveStart(username, site) {
     try { toast('Error: ' + res.error, 'error'); } catch(_){}
   }
 }
-async function liveStop(username, site) {
+async function liveStop(username, site, ev) {
+  const done = btnBusy(ev);
   const res = await apiPostOk('/api/live/stop', {username, site});
+  done(res.ok);
   if (res.ok) {
     try { toast(`Stopped ${username}`); } catch(_){}
     _liveLocalPatch(username, site, m => { m.running = false; m.recording = false; });
@@ -4879,11 +5017,13 @@ async function liveStop(username, site) {
     try { toast('Error: ' + res.error, 'error'); } catch(_){}
   }
 }
-async function livePause(username, site) {
+async function livePause(username, site, ev) {
   // Soft-stop: keep the model in the tracking list but stop polling.
   // Resume via the Start button. Backend just calls stop() without
   // removing, same endpoint, different UX framing.
+  const done = btnBusy(ev);
   const res = await apiPostOk('/api/live/pause', {username, site});
+  done(res.ok);
   if (res.ok) {
     try { toast(`Paused ${username}`); } catch(_){}
     _liveLocalPatch(username, site, m => { m.running = false; m.recording = false; });
@@ -4892,14 +5032,16 @@ async function livePause(username, site) {
     try { toast('Error: ' + res.error, 'error'); } catch(_){}
   }
 }
-async function liveOpenFolder(username, site) {
+async function liveOpenFolder(username, site, ev) {
   // Backend resolves the real recordings folder (on whatever drive
   // live_output_dir points at, e.g. E:\F\Recordings) and opens it.
+  const done = btnBusy(ev);
   try {
     const res = await apiPostOk('/api/live/open', {username, site});
+    done(res.ok);
     if (res.ok) toast(`Opened folder for ${username}`);
     else toast('Could not open: ' + (res.error || 'no recordings yet?'), 'error');
-  } catch(e) { toast('Could not open folder', 'error'); }
+  } catch(e) { done(false); toast('Could not open folder', 'error'); }
 }
 
 // ── Live repair: 3-tier ffmpeg pipeline (check → remux → re-encode → delete)
@@ -4996,7 +5138,7 @@ function _startRepairPolling() {
   _repairPollTimer = setInterval(_pollRepair, 700);
 }
 
-async function liveRepair(username, site) {
+async function liveRepair(username, site, ev) {
   const ok = await confirmDialog(
     `Check every recording for <b>${escapeHtml(username)}</b> on <b>${escapeHtml(site)}</b>?<br><br>` +
     `<b>Tier 1</b> (ffprobe): validate playability.<br>` +
@@ -5007,13 +5149,15 @@ async function liveRepair(username, site) {
     {title: 'Repair recordings', tone: 'info',
      confirmLabel: 'Repair', cancelLabel: 'Cancel'});
   if (!ok) return;
+  const done = btnBusy(ev);
   try {
     const r = await api('/api/live/repair', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({username, site, delete_if_unfixable: false})});
+    done(!r.error);
     if (r.error) { toast('Error: ' + r.error, 'error'); return; }
     _startRepairPolling();
-  } catch(e) { toast('Error: '+e.message, 'error'); }
+  } catch(e) { done(false); toast('Error: '+e.message, 'error'); }
 }
 
 async function liveRepairAll() {
@@ -5532,7 +5676,7 @@ document.addEventListener('keydown', (e) => {
     // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
-    ['palette-modal','bulkadd-modal','preview-modal'].forEach(id => {
+    ['palette-modal','bulkadd-modal','preview-modal','livesettings-modal','netsettings-modal'].forEach(id => {
       const m = document.getElementById(id);
       if (m && m.classList.contains('show')) m.classList.remove('show');
     });

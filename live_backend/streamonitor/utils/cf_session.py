@@ -58,15 +58,39 @@ _loop_thread: Optional[threading.Thread] = None
 _loop_lock = threading.Lock()
 
 
+def _cf_loop_exception_handler(loop, context):
+    """Quietly absorb transient network errors on orphaned request tasks.
+
+    curl_cffi errors (DNSError/Timeout/ConnectionError/SSLError) and task
+    cancellations are EXPECTED during an outage or VPN reconnect. When one
+    lands on a request task whose caller already gave up (the 120s _run
+    timeout cancels the future) or whose gather() sibling failed first, no one
+    retrieves it, and asyncio would otherwise dump a multi-line "Task exception
+    was never retrieved" traceback into the error log for every single blip --
+    the top polluter of live-errors.log. Downgrade those to one debug line, and
+    defer anything else to the default handler so genuine bugs stay loud."""
+    exc = context.get("exception")
+    if exc is not None and (
+        isinstance(exc, (CurlRequestError, asyncio.TimeoutError,
+                         asyncio.CancelledError, concurrent.futures.TimeoutError))
+        or (type(exc).__module__ or "").startswith("curl_cffi")
+    ):
+        _netlog.debug("background request ended with transient network error "
+                      "(no waiter): %s: %s", type(exc).__name__, exc)
+        return
+    loop.default_exception_handler(context)
+
+
 def _ensure_loop():
     """Ensure background asyncio event loop is running."""
     global _loop, _loop_thread
-    
+
     with _loop_lock:
         if _loop and _loop.is_running():
             return _loop
 
         loop = asyncio.new_event_loop()
+        loop.set_exception_handler(_cf_loop_exception_handler)
 
         def run():
             asyncio.set_event_loop(loop)

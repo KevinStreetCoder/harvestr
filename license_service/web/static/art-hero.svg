@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" fill="none" role="img" aria-label="A recorder window capturing a live stream into a local vault">
+  <defs>
+    <style>
+      .ln{stroke:#9a9186;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+      .gold{stroke:#e0a33b}
+      .teal{stroke:#4fa396}
+      .fgold{fill:#e0a33b}
+      .fgoldq{fill:#e0a33b;fill-opacity:.12}
+      .ftealq{fill:#4fa396;fill-opacity:.12}
+    </style>
+  </defs>
+
+  <!-- soft ground -->
+  <ellipse cx="320" cy="430" rx="250" ry="20" class="fgoldq"/>
+
+  <!-- recorder window -->
+  <rect x="58" y="70" width="372" height="236" rx="18" class="ln fgoldq"/>
+  <line x1="58" y1="106" x2="430" y2="106" class="ln"/>
+  <circle cx="82" cy="88" r="4" class="ln gold"/>
+  <circle cx="100" cy="88" r="4" class="ln"/>
+  <circle cx="118" cy="88" r="4" class="ln"/>
+  <!-- REC dot + label -->
+  <circle cx="356" cy="88" r="5" class="fgold"/>
+  <rect x="368" y="81" width="40" height="14" rx="7" class="gold" stroke-width="2"/>
+  <!-- live waveform -->
+  <polyline points="86,230 112,230 128,196 150,255 172,150 196,246 220,178 244,232 268,208 292,232 318,196 342,230 404,230" class="ln gold" stroke-width="2.8"/>
+
+  <!-- stream of chevrons flowing down into the vault -->
+  <g class="ln teal" stroke-width="2.8">
+    <polyline points="300,324 320,344 340,324"/>
+    <polyline points="300,352 320,372 340,352"/>
+  </g>
+
+  <!-- vault / local tray -->
+  <path d="M232 408 Q232 440 268 440 L372 440 Q408 440 408 408" class="ln fgoldq"/>
+  <rect x="236" y="384" width="168" height="30" rx="10" class="ln ftealq"/>
+  <path d="M320 384 L320 350" class="ln gold" stroke-width="2.8"/>
+
+  <!-- shield badge (anonymity) -->
+  <g transform="translate(468,96)">
+    <path d="M60 2 L112 22 V70 C112 110 60 134 60 134 C60 134 8 110 8 70 V22 Z" class="ln teal fgoldq"/>
+    <circle cx="60" cy="58" r="13" class="ln gold"/>
+    <path d="M60 71 L60 92" class="ln gold" stroke-width="3"/>
+  </g>
+
+  <!-- floating particles -->
+  <circle cx="470" cy="300" r="4" class="fgold"/>
+  <circle cx="512" cy="336" r="3" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+  <circle cx="150" cy="340" r="3" class="fgold"/>
+  <circle cx="96" cy="372" r="4" class="ftealq" stroke="#4fa396" stroke-width="2"/>
+</svg>

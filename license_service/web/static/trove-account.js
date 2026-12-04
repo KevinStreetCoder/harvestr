@@ -17,8 +17,12 @@
 
   function saveSession(acct) {
     try { sessionStorage.setItem(SS_KEY, acct._entropyB64); } catch (_) {}
+    if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
   }
-  function clearSession() { try { sessionStorage.removeItem(SS_KEY); } catch (_) {} }
+  function clearSession() {
+    try { sessionStorage.removeItem(SS_KEY); } catch (_) {}
+    if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
+  }
 
   // ── Status rendering ────────────────────────────────────────────────────
   function renderStatus(ov) {

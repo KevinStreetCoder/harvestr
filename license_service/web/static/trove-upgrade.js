@@ -1,21 +1,22 @@
-/* Pricing page: the upgrade CTAs are a Phase 3 placeholder. Crypto checkout
- * (self hosted BTCPay, non custodial) is not wired yet, so the button explains
- * that and never attempts a charge. */
+/* Pricing page: the upgrade CTA is a Phase 3 placeholder. Crypto checkout
+ * (self-hosted BTCPay, non-custodial) is not wired yet, so the button is
+ * disabled and labelled "coming soon" and never attempts a charge. If the
+ * button is ever re-enabled, clicking it only explains the plan. */
 (function () {
   "use strict";
-  const PLANS = {
-    monthly: { name: "Monthly", price: "$12 / month" },
-    yearly: { name: "Yearly", price: "$108 / year" },
-  };
+  // Exact required supporting copy, mirrored from pages.py so the two cannot
+  // drift. (The monthly plan is the only paid plan today.)
+  const MONTHLY_COPY =
+    "The monthly plan ($12 / month) will be paid in crypto via a self-hosted, non-custodial " +
+    "BTCPay invoice. That checkout is a later phase, so nothing is charged today. Your free " +
+    "account keeps working in the meantime.";
+
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("button[data-plan]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const plan = PLANS[btn.dataset.plan] || PLANS.monthly;
-        document.getElementById("stub-title").textContent = plan.name + " plan, crypto checkout coming soon";
-        document.getElementById("stub-body").textContent =
-          "The " + plan.name.toLowerCase() + " plan (" + plan.price + ") will be paid in crypto via a " +
-          "self hosted, non custodial BTCPay invoice. That checkout is a later phase, so nothing is " +
-          "charged today. Your free account keeps working in the meantime.";
+        if (btn.disabled) return; // disabled CTA: nothing to charge, by design
+        document.getElementById("stub-title").textContent = "Crypto checkout coming soon";
+        document.getElementById("stub-body").textContent = MONTHLY_COPY;
         document.getElementById("stub-modal").classList.add("show");
       });
     });

@@ -1,0 +1,57 @@
+# One-command local stack:  docker compose up --build
+# Brings up Postgres + the FastAPI license service. Everything runs locally; no
+# cloud dependency. Copy .env.example to .env to override any defaults.
+name: trove-license
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-trove}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trove}
+      POSTGRES_DB: ${POSTGRES_DB:-trove}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trove} -d ${POSTGRES_DB:-trove}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  service:
+    build:
+      context: ..
+      dockerfile: license_service/Dockerfile
+    environment:
+      # psycopg3 driver URL; `db` is the compose service hostname.
+      TROVE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-trove}:${POSTGRES_PASSWORD:-trove}@db:5432/${POSTGRES_DB:-trove}
+      # Persist a stable signing key across restarts (generate one -- see .env.example).
+      TROVE_SERVICE_PRIVKEY: ${TROVE_SERVICE_PRIVKEY:-}
+      TROVE_FREE_LIMIT: ${TROVE_FREE_LIMIT:-5}
+      TROVE_FREE_WINDOW: ${TROVE_FREE_WINDOW:-86400}
+      TROVE_MAX_SESSION: ${TROVE_MAX_SESSION:-3600}
+      TROVE_DB_POOL_SIZE: ${TROVE_DB_POOL_SIZE:-5}
+      TROVE_DB_MAX_OVERFLOW: ${TROVE_DB_MAX_OVERFLOW:-10}
+      TROVE_LOG_JSON: ${TROVE_LOG_JSON:-1}
+      TROVE_LOG_LEVEL: ${TROVE_LOG_LEVEL:-INFO}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # DEV ONLY -- remove in prod; placeholder for the Phase-3 payment webhooks.
+      TROVE_SERVICE_VOUCHERS: ${TROVE_SERVICE_VOUCHERS:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${SERVICE_PORT:-8900}:8900"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8900/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

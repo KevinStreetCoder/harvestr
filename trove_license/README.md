@@ -10,7 +10,7 @@ It is **two independent components**:
 | Component | Dir | Runs where | Holds |
 |---|---|---|---|
 | **App module** | [`trove_license/`](.) | the user's machine (ships with the recorder) | account keypair, recovery phrase, machine fingerprint, **public** license key (verify-only) |
-| **License/metering service** | [`../license_service/`](../license_service) | our cloud | authoritative quota counters, the **private** license key (mint-only), zero-PII store |
+| **License/metering service** | [`../license_service/`](../license_service) | our cloud (dev: local Docker) | authoritative quota counters, the **private** license key (mint-only), zero-PII **PostgreSQL** store |
 
 > **Scope of Phase 1:** account + entitlement + metering plumbing only. **No
 > payments** (BTCPay/IPSP come in Phase 3), **no recorder changes**, **no UI
@@ -170,7 +170,7 @@ an explicit arg, or `data/license_service_pub.txt`).
 
 ## Zero-PII store (spec §5, §9.1)
 
-SQLite, keyed by `account_id`:
+**PostgreSQL** (SQLAlchemy Core + Alembic migrations), keyed by `account_id`:
 
 - `accounts`: `account_id, public_key, tier, paid_expiry, activation_id,
   machine_fingerprint (hash), created_at, last_seen`.
@@ -186,29 +186,51 @@ neither identifies a person.
 
 ## Running
 
-### The service
+### The whole stack, locally, one command (no cloud)
 
 ```bash
-pip install -r license_service/requirements.txt
-# Signing key + SQLite DB are auto-created on first run (0600) under
-# ./.license_service (override with TROVE_SERVICE_DATA_DIR / *_DB / *_KEY_FILE).
-uvicorn --factory license_service.app:create_app --host 127.0.0.1 --port 8900
-curl http://127.0.0.1:8900/pubkey          # bake this into the app build
+cd license_service
+cp .env.example .env           # optional; sensible defaults otherwise
+docker compose up --build      # Postgres + FastAPI service, with healthchecks
+curl http://127.0.0.1:8900/healthz
+curl http://127.0.0.1:8900/pubkey          # bake this key into the app build
 ```
 
-### Tests
+`docker compose up` brings up Postgres and the service; the service container
+runs `alembic upgrade head` on start, then serves with uvicorn. See
+[`../license_service/README.md`](../license_service/README.md) for env knobs.
+
+### The service without Docker
 
 ```bash
 pip install -r license_service/requirements.txt
+export TROVE_DATABASE_URL="postgresql+psycopg://trove:trove@localhost:5432/trove"
+(cd license_service && alembic upgrade head)
+uvicorn --factory license_service.app:create_app --host 127.0.0.1 --port 8900
+```
+
+### Tests (run against a REAL Postgres — no mocks)
+
+```bash
+pip install -r license_service/requirements-dev.txt
+# Point at any Postgres (e.g. the compose db: `docker compose up -d db`):
+export TROVE_TEST_DATABASE_URL="postgresql+psycopg://trove:trove@localhost:5432/trove"
 pytest tests/trove/ -q
 ```
 
-The suite covers: BIP39 phrase round-trip + checksum, deterministic account
-derivation, signed-request auth (incl. tamper/replay/spoof), token sign/verify
-(incl. expiry/binding), the rolling-window quota (fill → block → roll over), the
-1-hour cap backstop, the entitlement API (paid / free / exhausted / offline
-grace), and a **cross-compat** check that the app's and the service's duplicated
-wire primitives agree byte-for-byte.
+The DB-backed tests create the schema via the **real Alembic migrations**, then
+run each test against truncated tables. If `TROVE_TEST_DATABASE_URL` is unset and
+Docker is available, the suite spins up Postgres via `testcontainers`; if no
+Postgres can be reached, the DB tests `skip` (the pure-crypto tests still run).
+
+Coverage: BIP39 phrase round-trip + checksum, deterministic account derivation,
+signed-request auth (incl. tamper/replay/spoof), token sign/verify (incl.
+expiry/binding), the rolling-window quota against Postgres (fill → block → roll
+over), the 1-hour cap backstop, the entitlement API (paid / free / exhausted /
+offline grace), a **cross-compat** check that the app's and service's duplicated
+wire primitives agree byte-for-byte, and a **full end-to-end test**
+(`test_e2e_postgres.py`): account → signed request → Postgres metering → signed
+token → app verifies with the embedded public key.
 
 ---
 

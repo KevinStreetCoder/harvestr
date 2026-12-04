@@ -1,0 +1,11 @@
+# Dev/test deps for both the service and the trove_license app module.
+#   pip install -r license_service/requirements-dev.txt
+-r requirements.txt
+
+pytest>=8.0
+httpx>=0.27   # used by fastapi.testclient
+
+# Tests run against a REAL Postgres. Point TROVE_TEST_DATABASE_URL at one
+# (e.g. the docker-compose `db`, or any local Postgres). If it is unset and
+# Docker is available, the suite can spin one up via testcontainers:
+testcontainers[postgres]>=4.0 ; python_version >= "3.9"

@@ -54,13 +54,17 @@ class Settings:
 
     private_seed: bytes
     public_key: bytes
-    db_path: str
+    database_url: str
+    db_pool_size: int
+    db_max_overflow: int
     free_session_limit: int
     free_window_seconds: int
     max_session_seconds: int
     token_ttl_seconds: int
     paid_term_seconds: int
     request_max_skew_seconds: int
+    log_level: str = "INFO"
+    log_json: bool = True
 
     @property
     def public_key_b64(self) -> str:
@@ -69,18 +73,26 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         seed = _load_or_create_seed()
+        url = os.environ.get("TROVE_DATABASE_URL") or os.environ.get("DATABASE_URL")
+        if not url:
+            raise RuntimeError(
+                "TROVE_DATABASE_URL (or DATABASE_URL) is required, e.g. "
+                "postgresql+psycopg://trove:trove@localhost:5432/trove"
+            )
         return cls(
             private_seed=seed,
             public_key=_crypto.public_from_seed(seed),
-            db_path=os.environ.get(
-                "TROVE_SERVICE_DB", str(data_dir() / "metering.sqlite3")
-            ),
+            database_url=url,
+            db_pool_size=int(os.environ.get("TROVE_DB_POOL_SIZE", "5")),
+            db_max_overflow=int(os.environ.get("TROVE_DB_MAX_OVERFLOW", "10")),
             free_session_limit=int(os.environ.get("TROVE_FREE_LIMIT", "5")),
             free_window_seconds=int(os.environ.get("TROVE_FREE_WINDOW", str(24 * 3600))),
             max_session_seconds=int(os.environ.get("TROVE_MAX_SESSION", str(3600))),
             token_ttl_seconds=int(os.environ.get("TROVE_TOKEN_TTL", str(14 * 24 * 3600))),
             paid_term_seconds=int(os.environ.get("TROVE_PAID_TERM", str(30 * 24 * 3600))),
             request_max_skew_seconds=int(os.environ.get("TROVE_MAX_SKEW", "300")),
+            log_level=os.environ.get("TROVE_LOG_LEVEL", "INFO"),
+            log_json=os.environ.get("TROVE_LOG_JSON", "1") not in ("0", "false", "False"),
         )
 
 

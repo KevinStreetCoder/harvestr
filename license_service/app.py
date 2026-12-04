@@ -24,9 +24,12 @@ from typing import Any, Dict, Optional, Tuple
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from . import auth, quota, tokens
 from .config import Settings, get_settings
+from .db import make_engine
+from .logging_config import configure_logging, get_logger
 from .models import (
     Entitlements,
     HeartbeatResp,
@@ -61,14 +64,33 @@ def create_app(
 ) -> FastAPI:
     """Build the app. Tests inject ``settings``/``store``/``time_fn``."""
     cfg = settings or get_settings()
-    db = store or Store(cfg.db_path)
+    db = store or Store(make_engine(cfg.database_url, pool_size=cfg.db_pool_size, max_overflow=cfg.db_max_overflow))
     now_fn = time_fn or (lambda: int(time.time()))
+    log = configure_logging(cfg.log_level, cfg.log_json)
 
     app = FastAPI(title="Trove License/Metering Service", version="0.1.0")
     app.state.settings = cfg
     app.state.store = db
     app.state.now_fn = now_fn
     app.state.vouchers = _accepted_vouchers()
+
+    @app.middleware("http")
+    async def _log_requests(request: Request, call_next):
+        import time as _t
+
+        start = _t.perf_counter()
+        response = await call_next(request)
+        # Zero-PII: log method/path/status/timing only -- never bodies/headers.
+        get_logger().info(
+            "request",
+            extra={"extra": {
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "ms": round((_t.perf_counter() - start) * 1000, 2),
+            }},
+        )
+        return response
 
     async def _authenticate(
         request: Request,
@@ -90,6 +112,17 @@ def create_app(
         # Register / bump last_seen on every authenticated call.
         db.upsert_account_seen(ctx.account_id, ctx.public_key_b64, now_fn())
         return ctx, body, None
+
+    # --- health (for docker-compose healthcheck / load balancers) ---------
+    @app.get("/healthz")
+    async def healthz():
+        try:
+            with db.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return {"status": "ok", "db": "ok"}
+        except Exception as exc:  # noqa: BLE001
+            get_logger().error("healthcheck_db_failed", extra={"extra": {"err": str(exc)}})
+            return JSONResponse(status_code=503, content={"status": "degraded", "db": "down"})
 
     # --- public key (unauthenticated: it's public by design) --------------
     @app.get("/pubkey", response_model=PublicKeyResp)

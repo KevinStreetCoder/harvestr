@@ -323,6 +323,8 @@ class UniversalConfig:
     # Site-specific credentials (login for camsmut etc.)
     camsmut_username: str = ""
     camsmut_password: str = ""
+    # camshowarchives: seconds between page requests (retries honour it too)
+    camshowarchives_page_sleep: float = 1.0
     # HTTP(S)/SOCKS proxy — applied to aria2c + curl download phase when set.
     # Useful when the CDN hosts used by Coomer / Kemono mirrors are IP-blocked
     # by your ISP; route through a VPN or proxy.  Format:
@@ -498,6 +500,42 @@ class FailedHistory(AtomicJsonStore):
             self.data[video.global_id] = entry
         self.save()
         return entry.get("permanent", False)
+
+
+class DeferredQueue(AtomicJsonStore):
+    """Items a scraper could list but not hand to aria2c/ffmpeg (free-tier
+    file hosts: slow, throttled, one connection per host). Keyed by
+    global_id so a re-run neither re-queues nor re-downloads them.
+
+    Schema:
+      {
+        "site|video_id": {
+          "performer": "...", "site": "...", "video_id": "...",
+          "title": "...", "url": "...", "queued": "...",
+          ...scraper payload (e.g. download_hash, host, published_at)
+        }
+      }
+    """
+
+    def contains(self, global_id: str) -> bool:
+        return global_id in self.data
+
+    def add(self, video: VideoRef, payload: Dict[str, Any]) -> bool:
+        """Queue `video`. Returns False if it was already queued."""
+        with self._lock:
+            if video.global_id in self.data:
+                return False
+            self.data[video.global_id] = {
+                **dict(payload or {}),
+                "performer": video.performer,
+                "site": video.site,
+                "video_id": video.video_id,
+                "title": video.title,
+                "url": video.video_url,
+                "queued": datetime.now().isoformat(timespec="seconds"),
+            }
+        self.save()
+        return True
 
 
 # ── Site registry ─────────────────────────────────────────────────────────────
@@ -827,6 +865,7 @@ class UniversalDownloader:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.history = DownloadHistory(self.output_dir / "history.json")
         self.failed = FailedHistory(self.output_dir / "failed.json")
+        self.deferred = DeferredQueue(self.output_dir / "deferred.json")
         self.engine = YtdlpEngine(config, log)
         # Live progress tracker — the web UI tails downloads/_progress.json
         self.progress = ProgressTracker(self.output_dir)
@@ -856,6 +895,8 @@ class UniversalDownloader:
         self.custom_scrapers: List[_CustomSiteScraper] = _load_custom_scrapers(
             log, enabled_names=enabled, cookies_file=config.cookies_file,
             site_credentials=site_credentials,
+            site_options={"camshowarchives": {
+                "page_sleep": config.camshowarchives_page_sleep}},
         )
 
     def check_disk_space(self) -> bool:
@@ -1252,6 +1293,9 @@ class UniversalDownloader:
             if self.failed.is_permanently_failed(v.global_id):
                 failed += 1
                 continue
+            if self.deferred.contains(v.global_id):
+                dled += 1
+                continue
             if self._is_already_failed_cross_site(v):
                 failed += 1
                 continue
@@ -1566,6 +1610,14 @@ class UniversalDownloader:
                     # next run when the user's routing/VPN changes.
                     self.log.info(f"  CDN-BLOCKED: {v.site}/{v.video_id} "
                                   f"(shard CDN unreachable — try a different VPN or wait)")
+                    return ("skip", v, None)
+                if cv.stream_kind == "deferred":
+                    # Listed but served only by a free-tier file host. Queue
+                    # it (downloads/deferred.json) instead of failing it.
+                    host = (cv.deferred or {}).get("host", "") or "file host"
+                    if self.deferred.add(v, cv.deferred):
+                        self.log.info(f"  DEFERRED: {v.site}/{v.video_id} via {host} "
+                                      f"(free tier, queued in deferred.json)")
                     return ("skip", v, None)
                 if cv.stream_kind == "needs_browser":
                     # All three embed-extractor tiers (no-browser, yt-dlp,

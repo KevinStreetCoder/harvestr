@@ -454,6 +454,12 @@ AUTH_SITES: dict[str, dict] = {
         "cookies": ["laravel_session"],
         "signup_url": "https://archivebate.com/",
     },
+    "camshowarchives": {
+        "label": "camshowarchives.com",
+        "why": "Optional. Only needed when Cloudflare shows a Turnstile check: export cf_clearance from the browser that passed it.",
+        "cookies": ["cf_clearance"],
+        "signup_url": "https://www.camshowarchives.com/",
+    },
     "camsmut": {
         "label": "camsmut.com",
         "why": "Video pages return 404 without a logged-in session. Free account works (no premium tier needed).",
@@ -499,6 +505,7 @@ def load_sites_detailed() -> list[dict]:
         "archivebate": "cam", "camvault": "cam", "recume": "cam",
         # New (May 2026): cam-rip aggregators + erome album host
         "showcamrips": "cam", "webcamsrips": "cam",
+        "camshowarchives": "cam",
         "erome": "adult",
         # New (May 2026 round 2): theporndude top-tier additions
         "pornhat": "adult", "okxxx": "adult",
@@ -599,6 +606,7 @@ def cookies_diagnostics() -> dict:
         "camvault": "camvault.to",
         "archivebate": "archivebate.com",
         "camsmut": "camsmut.com",
+        "camshowarchives": "camshowarchives.com",
     }
 
     cfg_for_creds = cfg  # for scrapers that auth via username/password
@@ -3310,6 +3318,14 @@ function renderAuth() {
                     paid:'https://camvault.to/premium'},
     archivebate:   {label:'archivebate.com',
                     why:'HD stream access sometimes requires a logged-in session.'},
+    camshowarchives: {label:'camshowarchives.com',
+                    why:'No account needed. Recordings sit on free-tier file hosts (fileboom / tezfiles / upstore) and are queued in downloads/deferred.json. Cookies only matter when Cloudflare shows a Turnstile check.',
+                    howto:`<ol>
+  <li>Open <a href="https://www.camshowarchives.com/" target="_blank" rel="noopener noreferrer">camshowarchives.com</a> and pass the check if one appears.</li>
+  <li>Export cookies with "Get cookies.txt LOCALLY" and append them to your cookies.txt.</li>
+  <li>In Settings, point <b>Cookies file</b> at the path.</li>
+</ol>
+<p class="muted"><code>cf_clearance</code> is tied to the browser's user agent and IP and expires; re-export when pages stop loading.</p>`},
     camsmut:       {label:'camsmut.com',
                     why:'Video pages return 404 without a logged-in session. Free account works (no premium tier needed). Harvestr logs in automatically for you when you supply username + password in Settings above.',
                     signup:'https://camsmut.com/register',
@@ -3322,7 +3338,7 @@ function renderAuth() {
   };
 
   // Build cards in our preferred order
-  const order = ['recume','xcom','camsmut','camwhores_tv','camvault','archivebate'];
+  const order = ['recume','xcom','camsmut','camwhores_tv','camvault','archivebate','camshowarchives'];
   el.innerHTML = order.map(key => {
     if (!sites[key]) return '';
     const rep = sites[key];

@@ -13,7 +13,8 @@ Supported clusters:
   2. Recordbate (trivial direct MP4)
   3. Archivebate (Livewire + MixDrop)
   4. Camcaps.io (vidello.net HLS)
-  5. Extensible base class for more
+  5. CamShowArchives (free file hosts -> deferred queue)
+  6. Extensible base class for more
 """
 from __future__ import annotations
 
@@ -56,6 +57,8 @@ class VideoRef:
     stream_url: str = ""
     stream_kind: str = ""   # "mp4" | "hls" | ""
     stream_headers: Dict[str, str] = field(default_factory=dict)
+    # Set with stream_kind="deferred": what the deferred queue stores.
+    deferred: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def global_id(self) -> str:
@@ -68,6 +71,18 @@ class ProbeHit:
     url: str
     entry_count: int = 0
     uploader_id: str = ""
+
+
+class ScraperDriftError(RuntimeError):
+    """A page answered HTTP 200 but no longer carries the markup the scraper
+    parses (redesign, renamed classes). Raised instead of returning an empty
+    list so a broken parser is never mistaken for an empty profile."""
+
+    def __init__(self, site: str, url: str, detail: str = ""):
+        self.site = site
+        self.url = url
+        self.detail = detail
+        super().__init__(f"{site}: markup drift at {url}" + (f" ({detail})" if detail else ""))
 
 
 # ── Shared helpers ────────────────────────────────────────────────────────
@@ -170,6 +185,7 @@ def _retry_request(session: requests.Session, method: str, url: str, *,
                     initial_backoff: float = 1.0,
                     max_backoff: float = 12.0,
                     timeout: float = 20.0,
+                    min_wait: float = 0.0,
                     **kwargs: Any) -> Optional[requests.Response]:
     """HTTP request with exponential backoff + jitter + Retry-After honoring.
 
@@ -178,6 +194,7 @@ def _retry_request(session: requests.Session, method: str, url: str, *,
       - 408 / 425 / 429 / 5xx / Cloudflare-ish 52x
 
     Honors `Retry-After` header for 429 and 503 (RFC 7231 §7.1.3).
+    `min_wait` floors every retry sleep (per-site pacing survives retries).
 
     Returns the final Response on success (incl. final 4xx that's a real
     client error like 404), or None if every attempt failed at the network
@@ -195,7 +212,7 @@ def _retry_request(session: requests.Session, method: str, url: str, *,
             if attempt >= max_retries:
                 return None
             delay = min(initial_backoff * (2 ** attempt), max_backoff) + random.uniform(0, 0.5)
-            time.sleep(delay)
+            time.sleep(max(delay, min_wait))
             continue
         if r.status_code in _RETRYABLE_STATUSES and attempt < max_retries:
             # Honor Retry-After (seconds form; HTTP-date form is rare)
@@ -204,7 +221,7 @@ def _retry_request(session: requests.Session, method: str, url: str, *,
                 wait = float(ra) if ra is not None else initial_backoff * (2 ** attempt)
             except (TypeError, ValueError):
                 wait = initial_backoff * (2 ** attempt)
-            wait = min(wait + random.uniform(0, 0.5), max_backoff)
+            wait = max(min(wait + random.uniform(0, 0.5), max_backoff), min_wait)
             if log is not None:
                 log.debug(f"  [http] {method} {url[:80]} got {r.status_code}, "
                           f"sleeping {wait:.1f}s (attempt {attempt + 1})")
@@ -4292,6 +4309,378 @@ class HQPorner(SiteScraper):
         return False
 
 
+# ── camshowarchives.com ───────────────────────────────────────────────────
+
+@dataclass
+class CamShowArchivesRef(VideoRef):
+    """VideoRef plus the per-recording fields camshowarchives exposes.
+    `download_hash` is the site's own /download/<hash> pointer; the resolved
+    file-host URL is never stored."""
+    source: str = "camshowarchives"
+    username: str = ""
+    postid: int = 0
+    page_url: str = ""
+    download_hash: str = ""
+    host: str = ""
+    resolution: str = ""
+    published_at: Optional[datetime] = None
+    host_filename: str = ""
+
+    def deferred_payload(self) -> Dict[str, Any]:
+        return {
+            "source": self.source,
+            "username": self.username,
+            "postid": self.postid,
+            "page_url": self.page_url,
+            "download_hash": self.download_hash,
+            "host": self.host,
+            "duration": self.duration,
+            "resolution": self.resolution,
+            "published_at": self.published_at.isoformat() if self.published_at else "",
+            "host_filename": self.host_filename,
+        }
+
+
+class CamShowArchives(SiteScraper):
+    """camshowarchives.com — server-rendered model timelines, 20 cards a page,
+    newest first. Each recording sits on a free-tier third-party file host
+    (fileboom / tezfiles / upstore), reached through the site's own
+    /download/<hash> redirect. Free tier means slow, throttled, one
+    connection per host, so items come out of extract_stream as
+    stream_kind="deferred" and land in the downloader's deferred queue
+    instead of the aria2c/ffmpeg path.
+
+    Cloudflare sometimes fronts the site with a Turnstile check. When it
+    does, export cookies (cf_clearance) from a browser that passed it into
+    the configured cookies.txt; same UA + IP as that browser."""
+    NAME = "camshowarchives"
+    BASE_URL = "https://www.camshowarchives.com"
+    CATEGORY = "adult"
+    USE_CLOUDSCRAPER = False
+    MIN_ENTRIES = 1
+    COOKIE_DOMAIN = "camshowarchives.com"
+    AUTHORITATIVE_USER = True          # /model/{u}/ is username-gated
+
+    # Tunables (load_scrapers may override from config)
+    PAGE_SLEEP: float = 1.0            # seconds between page requests, retries included
+    TIMEOUT: float = 30.0
+    MAX_RETRIES: int = 3
+    MAX_PAGES: int = 500               # runaway guard
+
+    KNOWN_HOSTS = ("fileboom", "tezfiles", "upstore")
+
+    _CARD_TAG_RE = re.compile(r'<div\b[^>]*\bdata-postid="\d+"[^>]*>', re.I)
+    _TAG_RE = re.compile(r'<(a|div|span)\b([^>]*)>', re.I)
+    _ATTR_RE = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
+    # Current cards carry a 22-char hex hash; older ones (≈ May 2026 and
+    # earlier) point at /download/<postid>. Both are the site's own pointer.
+    _HASH_RE = re.compile(r'^/download/([0-9a-z]{6,64})/?$', re.I)
+    _MAXPAGE_RE = re.compile(r'\bdata-maxpage="(\d+)"', re.I)
+    _PAGE_OF_RE = re.compile(r'\bpage\s+\d+\s+of\s+(\d+)\b', re.I)
+    _COUNT_RE = re.compile(r'<title>[^<]*\((\d[\d,]*)\s+Videos?\)', re.I)
+    _PAGINATION_RE = re.compile(r'<div\b[^>]*class="pagination"', re.I)
+    _PREVIEW_RE = re.compile(r'/([^/\'"]+)\.preview\.webp', re.I)
+    _DUR_PART_RE = re.compile(r'(\d+)\s*(hr|hour|min|sec)', re.I)
+
+    def __init__(self, log: logging.Logger, cookies_file: str = ""):
+        super().__init__(log, cookies_file=cookies_file)
+        self._last_request = 0.0
+        # postid -> CamShowArchivesRef from the most recent enumerate, so
+        # extract_stream does not refetch the recording page.
+        self._items: Dict[int, CamShowArchivesRef] = {}
+        self._page1: Dict[str, Tuple[str, str]] = {}   # username -> (url, html)
+
+    # -- http ----------------------------------------------------------
+
+    def _pace(self) -> None:
+        wait = self.PAGE_SLEEP - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.monotonic()
+
+    def _get(self, url: str) -> Optional[requests.Response]:
+        self._pace()
+        r = _retry_request(self.session, "GET", url, log=self.log,
+                           max_retries=self.MAX_RETRIES,
+                           initial_backoff=max(self.PAGE_SLEEP, 1.0),
+                           min_wait=self.PAGE_SLEEP,
+                           timeout=self.TIMEOUT)
+        self._last_request = time.monotonic()
+        return r
+
+    @staticmethod
+    def _is_blocked(r: requests.Response) -> bool:
+        if r.status_code not in (403, 503):
+            return False
+        body = r.text[:4000].lower()
+        return ("just a moment" in body or "cf-chl" in body
+                or "challenge-platform" in body or "turnstile" in body)
+
+    def _model_url(self, username: str, page: int) -> str:
+        return f"{self.BASE_URL}/model/{urllib.parse.quote(username)}/page/{page}"
+
+    # -- parsing -------------------------------------------------------
+
+    @classmethod
+    def _attrs(cls, attr_src: str) -> Dict[str, str]:
+        return {k.lower(): _html.unescape(v) for k, v in cls._ATTR_RE.findall(attr_src)}
+
+    @classmethod
+    def _find(cls, chunk: str, tag: str, cls_test) -> Optional[Tuple[Dict[str, str], int]]:
+        """First <tag> in chunk whose class list passes cls_test.
+        Returns (attrs, end offset of the opening tag)."""
+        for m in cls._TAG_RE.finditer(chunk):
+            if m.group(1).lower() != tag:
+                continue
+            a = cls._attrs(m.group(2))
+            if cls_test(a.get("class", "").split()):
+                return a, m.end()
+        return None
+
+    @classmethod
+    def _text_after(cls, chunk: str, tag: str, klass: str) -> str:
+        hit = cls._find(chunk, tag, lambda c: klass in c)
+        if not hit:
+            return ""
+        _, end = hit
+        close = chunk.find(f"</{tag}>", end)
+        if close < 0:
+            return ""
+        return _html.unescape(re.sub(r"<[^>]+>", "", chunk[end:close])).strip()
+
+    @classmethod
+    def _parse_duration(cls, text: str) -> float:
+        total = 0
+        for n, unit in cls._DUR_PART_RE.findall(text or ""):
+            u = unit.lower()
+            total += int(n) * (3600 if u.startswith("h") else 60 if u == "min" else 1)
+        return float(total)
+
+    @staticmethod
+    def _parse_showstart(text: str) -> Optional[datetime]:
+        from datetime import timezone
+        t = (text or "").replace("UTC", "").strip()
+        for fmt in ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M"):
+            try:
+                return datetime.strptime(t, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+        return None
+
+    @classmethod
+    def _host_slug(cls, classes: List[str]) -> str:
+        for c in classes:
+            low = c.lower()
+            for prefix in ("largefilehosticon", "filehosticon"):
+                if low.startswith(prefix) and len(low) > len(prefix):
+                    return low[len(prefix):]
+        return ""
+
+    @classmethod
+    def max_page(cls, html: str) -> int:
+        m = cls._MAXPAGE_RE.search(html) or cls._PAGE_OF_RE.search(html)
+        return int(m.group(1)) if m else 0
+
+    def parse_page(self, html: str, url: str, username: str) -> List[CamShowArchivesRef]:
+        """Parse one model-timeline page. HTTP 200 with zero recording
+        cards is markup drift and raises ScraperDriftError."""
+        tags = list(self._CARD_TAG_RE.finditer(html))
+        cards: List[Tuple[Dict[str, str], str]] = []
+        for i, m in enumerate(tags):
+            a = self._attrs(m.group(0)[4:-1])
+            classes = a.get("class", "").split()
+            if "recording" not in classes or any("trap" in c.lower() for c in classes):
+                continue
+            stop = tags[i + 1].start() if i + 1 < len(tags) else len(html)
+            pg = self._PAGINATION_RE.search(html, m.end(), stop)
+            if pg:
+                stop = pg.start()
+            cards.append((a, html[m.end():stop]))
+        if not cards:
+            raise ScraperDriftError(self.NAME, url, "no div.recording[data-postid] cards")
+
+        out: List[CamShowArchivesRef] = []
+        bad = 0
+        for a, chunk in cards:
+            try:
+                postid = int(a["data-postid"])
+            except (KeyError, ValueError):
+                bad += 1
+                continue
+            link = self._find(chunk, "a", lambda c: "recordinglink" in c)
+            dl = self._find(chunk, "a", lambda c: "downloadbuttonsmall" in c)
+            hm = self._HASH_RE.match(dl[0].get("href", "")) if dl else None
+            if not link or not hm:
+                bad += 1
+                self.log.debug(f"  [{self.NAME}] card {postid}: missing link/download")
+                continue
+            host_tag = self._find(chunk, "a", lambda c: bool(self._host_slug(c)))
+            host = self._host_slug(host_tag[0]["class"].split()) if host_tag else ""
+            res_tag = self._find(chunk, "span", lambda c: "resolutionbadge" in c)
+            camsite_tag = self._find(chunk, "a", lambda c: "recordingmodelcamsite" in c)
+            camsite = ""
+            if camsite_tag:
+                for c in camsite_tag[0].get("class", "").split():
+                    if c.startswith("camsitelogo") and c != "camsitelogosmall":
+                        camsite = c[len("camsitelogo"):]
+            model = self._text_after(chunk, "a", "model") or username
+            published = self._parse_showstart(self._text_after(chunk, "div", "recordingmetashowstart"))
+            pv = self._PREVIEW_RE.search(chunk)
+            host_filename = f"{pv.group(1)}.mp4" if pv else ""
+            if not host_filename and published:
+                host_filename = (f"{camsite or 'cam'}-{a.get('data-showtype', '')}-"
+                                 f"{model}-{published:%Y.%m.%d.%H%M%S}.mp4")
+            page_url = urllib.parse.urljoin(self.BASE_URL, link[0].get("href", ""))
+            out.append(CamShowArchivesRef(
+                site=self.NAME,
+                video_id=str(postid),
+                video_url=page_url,
+                title=host_filename[:-4] if host_filename else f"{model}-{postid}",
+                uploader=model,
+                uploader_id=model,
+                duration=self._parse_duration(self._text_after(chunk, "div", "recordingmetaduration")),
+                performer=username,
+                username=model,
+                postid=postid,
+                page_url=page_url,
+                download_hash=hm.group(1).lower(),
+                host=host,
+                resolution=res_tag[0].get("title", "") if res_tag else "",
+                published_at=published,
+                host_filename=host_filename,
+            ))
+        if not out:
+            raise ScraperDriftError(self.NAME, url,
+                                    f"{len(cards)} cards, none with recordinglink + downloadbuttonsmall")
+        if bad:
+            self.log.debug(f"  [{self.NAME}] {bad} unparsable card(s) on {url}")
+        return out
+
+    # -- contract ------------------------------------------------------
+
+    def probe(self, username: str) -> Optional[ProbeHit]:
+        url = self._model_url(username, 1)
+        r = self._get(url)
+        if r is None:
+            self.log.debug(f"  [{self.NAME}] probe {username}: network failure")
+            return None
+        if self._is_blocked(r):
+            self.log.warning(f"  [{self.NAME}] Cloudflare check on {url} — export "
+                             f"camshowarchives.com cookies (cf_clearance) into the cookies file")
+            return None
+        if r.status_code != 200:
+            return None
+        try:
+            items = self.parse_page(r.text, url, username)
+        except ScraperDriftError as e:
+            self.log.warning(f"  [{self.NAME}] {e}")
+            return None
+        self._page1[username.lower()] = (url, r.text)
+        m = self._COUNT_RE.search(r.text)
+        count = int(m.group(1).replace(",", "")) if m else 0
+        if not count:
+            count = max(self.max_page(r.text), 1) * len(items)
+        return ProbeHit(site=self.NAME, url=url, entry_count=count, uploader_id=username)
+
+    def enumerate(self, hit: ProbeHit, username: str, limit: int,
+                  since: Optional[datetime] = None) -> List[CamShowArchivesRef]:
+        """Newest page first. Stops at `since` (exclusive), the last page,
+        or `limit` items, whichever comes first."""
+        if since is not None and since.tzinfo is None:
+            from datetime import timezone
+            since = since.replace(tzinfo=timezone.utc)
+        out: List[CamShowArchivesRef] = []
+        seen: set = set()
+        last = 0
+        page = 1
+        while page <= self.MAX_PAGES:
+            url = self._model_url(username, page)
+            cached = self._page1.pop(username.lower(), None) if page == 1 else None
+            if cached:
+                html, final_url = cached[1], cached[0]
+            else:
+                r = self._get(url)
+                if r is None:
+                    self.log.warning(f"  [{self.NAME}] page {page}: network failure, stopping")
+                    break
+                if self._is_blocked(r):
+                    self.log.warning(f"  [{self.NAME}] Cloudflare check on page {page}, stopping "
+                                     f"(refresh cf_clearance in the cookies file)")
+                    break
+                if r.status_code == 404:
+                    break
+                if r.status_code != 200:
+                    self.log.warning(f"  [{self.NAME}] page {page}: HTTP {r.status_code}, stopping")
+                    break
+                html, final_url = r.text, r.url
+            # Past the last page the site redirects back to the last one.
+            if page > 1 and not final_url.rstrip("/").endswith(f"/page/{page}"):
+                break
+            items = self.parse_page(html, url, username)   # raises ScraperDriftError
+            last = last or self.max_page(html)
+            new = 0
+            stop = False
+            for it in items:
+                if it.postid in seen:
+                    continue
+                if since is not None and it.published_at and it.published_at <= since:
+                    stop = True
+                    break
+                seen.add(it.postid)
+                self._items[it.postid] = it
+                out.append(it)
+                new += 1
+                if limit and len(out) >= limit:
+                    stop = True
+                    break
+            if stop or not new or (last and page >= last):
+                break
+            page += 1
+        self.log.debug(f"  [{self.NAME}] {username}: {len(out)} recordings over {page} page(s)")
+        return out
+
+    def _from_recording_page(self, video: VideoRef) -> Optional[CamShowArchivesRef]:
+        """Fallback when extract_stream runs without a prior enumerate
+        (e.g. a retried item): read the hash off the recording page."""
+        r = self._get(video.video_url)
+        if r is None or r.status_code != 200 or self._is_blocked(r):
+            return None
+        btn = self._find(r.text, "a", lambda c: "downloadbutton" in c or "downloadbuttonsmall" in c)
+        hm = self._HASH_RE.match(btn[0].get("href", "")) if btn else None
+        if not hm:
+            return None
+        host_tag = self._find(r.text, "a", lambda c: bool(self._host_slug(c)))
+        try:
+            postid = int(video.video_id)
+        except ValueError:
+            postid = 0
+        return CamShowArchivesRef(
+            site=self.NAME, video_id=video.video_id, video_url=video.video_url,
+            title=video.title, performer=video.performer, duration=video.duration,
+            username=video.performer, postid=postid, page_url=video.video_url,
+            download_hash=hm.group(1).lower(),
+            host=self._host_slug(host_tag[0]["class"].split()) if host_tag else "",
+        )
+
+    def extract_stream(self, video: VideoRef) -> bool:
+        """No stream to resolve: hand back a deferred item carrying the
+        download hash for the downloader's deferred queue."""
+        try:
+            item = self._items.get(int(video.video_id))
+        except ValueError:
+            item = None
+        if item is None:
+            item = self._from_recording_page(video)
+        if item is None or not item.download_hash:
+            return False
+        video.stream_url = ""
+        video.stream_kind = "deferred"
+        video.deferred = item.deferred_payload()
+        if not video.title:
+            video.title = item.title
+        return False
+
+
 # ── Registry ──────────────────────────────────────────────────────────────
 
 ALL_SCRAPER_CLASSES = [
@@ -4307,6 +4696,7 @@ ALL_SCRAPER_CLASSES = [
     Archivebate,
     ShowCamRips,
     WebCamsRips,
+    CamShowArchives,
     # HLS-based
     CamCapsIO,
     # Subscription-platform mirrors (OnlyFans/Fansly/Patreon content, NO auth needed)
@@ -4330,6 +4720,7 @@ ALL_SCRAPER_CLASSES = [
 def load_scrapers(log: logging.Logger, enabled_names: Optional[List[str]] = None,
                    cookies_file: str = "",
                    site_credentials: Optional[Dict[str, Dict[str, str]]] = None,
+                   site_options: Optional[Dict[str, Dict[str, Any]]] = None,
                    ) -> List[SiteScraper]:
     """Instantiate all custom scrapers.
 
@@ -4338,6 +4729,9 @@ def load_scrapers(log: logging.Logger, enabled_names: Optional[List[str]] = None
 
     site_credentials: optional dict mapping site name -> {"username": ..., "password": ...}
     for scrapers that support username/password login (e.g. camsmut).
+
+    site_options: optional dict mapping site name -> tunables
+    (e.g. {"camshowarchives": {"page_sleep": 1.0}}).
     """
     # Apply credentials to class attributes BEFORE instantiation so __init__
     # can pick them up if needed.
@@ -4345,6 +4739,10 @@ def load_scrapers(log: logging.Logger, enabled_names: Optional[List[str]] = None
         if "camsmut" in site_credentials:
             CamSmut.USERNAME = site_credentials["camsmut"].get("username", "")
             CamSmut.PASSWORD = site_credentials["camsmut"].get("password", "")
+    if site_options and "camshowarchives" in site_options:
+        opts = site_options["camshowarchives"]
+        if opts.get("page_sleep") is not None:
+            CamShowArchives.PAGE_SLEEP = max(0.0, float(opts["page_sleep"]))
 
     out: List[SiteScraper] = []
     for cls in ALL_SCRAPER_CLASSES:
@@ -4451,6 +4849,7 @@ __all__ = [
     "KVSScraper", "Recordbate", "Archivebate", "CamCapsIO", "CamCapsTV",
     "CamwhoresTV", "CamwhoresCO", "CamwhoresHD", "CamwhoresBay",
     "CamVideosTV", "CamhubCC", "CamwhCom", "CambroTV",
+    "CamShowArchives", "CamShowArchivesRef", "ScraperDriftError",
     "ALL_SCRAPER_CLASSES", "load_scrapers",
     "USER_AGENT", "parse_kvs_flashvars", "kvs_get_real_url", "mixdrop_build_url",
 ]

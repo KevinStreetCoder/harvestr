@@ -346,6 +346,10 @@ def create_app(
     async def page_upgrade():
         return HTMLResponse(pages.upgrade_page())
 
+    @app.get("/download", response_class=HTMLResponse)
+    async def page_download():
+        return HTMLResponse(pages.download_page())
+
     @app.get("/admin", response_class=HTMLResponse)
     async def page_admin():
         return HTMLResponse(pages.admin_page())

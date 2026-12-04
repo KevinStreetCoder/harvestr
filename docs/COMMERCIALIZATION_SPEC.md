@@ -106,6 +106,7 @@ Metering store: a small DB (SQLite/Postgres) keyed by `account_id` with a rollin
 - **Entitlement gating in the UI** (Trove): free vs paid state visible; quota meter ("3 of 5 free sessions left today"); upgrade call-to-action.
 - **Local 1-hour cap** on free captures with a graceful "session ended — upgrade for unlimited" prompt.
 - **Download-to-machine** of recordings: already local, but add a clean **"Export / Download"** panel (pick recordings, zip, save) so hosted/remote users can pull files to their own device. (If the app is self-hosted the files are already local; this matters if the UI is accessed remotely.)
+  - *In progress:* a local **Library** tab now lists finished recordings on disk (username, site, date, size, duration, filters, sorting) and launches a file in a locally installed media player (VLC / MPC-HC / PotPlayer / mpv / system default) via a path-confined local-only endpoint, plus a "My accounts" view of tracked models. (`webui.py`)
 - **Purchase flow**: crypto (BTCPay) primary, card (adult IPSP) secondary; on success, activate license (§7).
 - **License activation screen**: paste/enter nothing — the app talks to the license service and stores the signed token.
 

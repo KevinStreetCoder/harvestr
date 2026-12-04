@@ -50,7 +50,7 @@ try:
 except OSError:
     LOG_DIR = DOWNLOADS_DIR  # bad HARVESTR_LOG_DIR -> fall back, never crash boot
 LOG_PATH = LOG_DIR / "universal.log"
-# Network settings (both gitignored — hold proxy credentials / rotation config):
+# Network settings (both gitignored, hold proxy credentials / rotation config):
 SITE_PROXIES_PATH = SCRIPT_DIR / "site_proxies.json"
 VPN_CONFIG_PATH = SCRIPT_DIR / "vpn_config.json"
 
@@ -89,7 +89,7 @@ def _gzip_json(resp):
 # This used to run inline at import time, which meant Flask didn't bind its
 # socket until LiveManager had finished restoring every tracked model. At ~1450
 # models that is around ten minutes of the web UI refusing connections outright
-# — indistinguishable from "the app is broken" — on every single restart.
+#, indistinguishable from "the app is broken", on every single restart.
 #
 # Build it on a daemon thread instead so the server answers immediately. Routes
 # already guard on `if not _live`, so the only new state is "still starting",
@@ -110,7 +110,7 @@ def _boot_live_manager():
                                     available as _av, import_error as _ie)
         _live_available = _av
         if not _av:
-            # StreaMonitor itself failed to import — keep the reason so the UI
+            # StreaMonitor itself failed to import, keep the reason so the UI
             # can show something more useful than "unavailable".
             _live_boot_error = _ie
             return
@@ -242,7 +242,7 @@ def _archive_is_running() -> bool:
 
 def _kill_archive_subprocess(timeout: float = 10.0) -> bool:
     """Kill the tracked archive subprocess and clear stale progress state.
-    Idempotent – safe to call when no archive is running. Returns True if
+    Idempotent, safe to call when no archive is running. Returns True if
     something was actually killed."""
     global _runner_thread
     killed = False
@@ -258,7 +258,7 @@ def _kill_archive_subprocess(timeout: float = 10.0) -> bool:
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                # Subprocess didn't die – try kill() as last resort
+                # Subprocess didn't die, try kill() as last resort
                 try: proc.kill()
                 except Exception: pass
             killed = True
@@ -425,7 +425,7 @@ def load_sites() -> list[str]:
     return [s["name"] for s in load_sites_detailed()]
 
 
-# Sites that benefit from or require cookie auth – surfaced in the UI's
+# Sites that benefit from or require cookie auth, surfaced in the UI's
 # auth panel with inline setup instructions.
 AUTH_SITES: dict[str, dict] = {
     "recume": {
@@ -480,7 +480,7 @@ AUTH_SITES: dict[str, dict] = {
             "Tango.me streams require a master.m3u8?token=... URL extracted "
             "manually from the browser's Network tab. The bot expects this "
             "URL in the room_id field (NOT the username). Use streams from "
-            "the 'Following' tab – those have static tokens that stay valid "
+            "the 'Following' tab, those have static tokens that stay valid "
             "for the duration of the live show. Streams from 'For You' or "
             "'Explore' have token-refresh and won't keep recording. "
             "See yt-dlp/yt-dlp#11433 for context."
@@ -496,7 +496,7 @@ def load_sites_detailed() -> list[dict]:
     """Return structured site metadata: name, category, backend, auth_info.
 
     Categories used by the UI picker:
-      mainstream · adult · cam · mirror · archive
+      mainstream, adult, cam, mirror, archive
     """
     cat_override = {
         # Mirror sites that the downloader treats as the "creator mirror" bucket
@@ -622,7 +622,7 @@ def cookies_diagnostics() -> dict:
         found = _match(domain_map.get(key, key))
         missing = [c for c in info["cookies"] if c.lower() not in {n.lower() for n in found}]
         status = "ok" if not missing else ("partial" if found else "none")
-        # Sites authenticating via username/password (camsmut) – treat as OK
+        # Sites authenticating via username/password (camsmut), treat as OK
         # when credentials are present in config even if no cookies are loaded.
         if info.get("uses_credentials"):
             if key == "camsmut" and cfg.get("camsmut_username") and cfg.get("camsmut_password"):
@@ -644,75 +644,326 @@ def cookies_diagnostics() -> dict:
 
 
 # ── HTML UI ──────────────────────────────────────────────────────────────────
+ADD_PAGE_HTML = r"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Add to {{ brand }}</title>
+<link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='6' y='6' width='52' height='52' rx='14' fill='%23232120'/><path d='M32 18 L32 42 M22 32 L32 42 L42 32' stroke='%23e0a33b' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem('harvestr-theme');
+      if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (_) { document.documentElement.setAttribute('data-theme', 'dark'); }
+  })();
+</script>
+<style>
+  :root {
+    --bg: #1a1815; --card: #232120; --border: #363330; --text: #ece7de;
+    --text-2: #aaa399; --text-3: #7a746b; --accent: #e0a33b; --accent-contrast: #2a1d07;
+    --good: #4cae7c; --bad: #d9534f;
+    --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-display: "Space Grotesk", "Inter", sans-serif;
+    --font-mono: "JetBrains Mono", Consolas, monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f3efe7; --card: #ffffff; --border: #e4ddd0; --text: #231f18;
+    --text-2: #5e574b; --text-3: #8c8477; --accent: #ad7513; --accent-contrast: #ffffff;
+    --good: #2e8b57; --bad: #c0392b; color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    font: 15px/1.55 var(--font-body);
+    background: var(--bg);
+    color: var(--text); padding: 20px;
+  }
+  .box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 32px 30px; width: min(420px, 100%); text-align: center;
+    box-shadow: 0 20px 60px #00000040;
+  }
+  .spinner {
+    width: 46px; height: 46px; margin: 4px auto 18px; border-radius: 50%;
+    border: 4px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-top-color: var(--accent); animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .icon { width: 54px; height: 54px; margin: 0 auto 16px; display: none; }
+  .icon.show { display: block; }
+  h1 { font-family: var(--font-display); font-size: 21px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.2px; }
+  p { color: var(--text-2); margin: 4px 0; }
+  .who { font-weight: 600; color: var(--text); }
+  .site { color: var(--accent); font-weight: 600; }
+  .actions { margin-top: 22px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  a.btn, button.btn {
+    appearance: none; cursor: pointer; text-decoration: none;
+    font: inherit; font-weight: 600; font-size: 13px;
+    padding: 10px 18px; border-radius: 10px; border: 1px solid var(--border);
+    background: transparent; color: var(--text);
+    transition: transform .15s cubic-bezier(.2,.7,.3,1), background-color .15s, border-color .15s;
+  }
+  a.btn:hover, button.btn:hover { border-color: var(--text-3); transform: translateY(-1px); }
+  a.btn.primary, button.btn.primary {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-contrast);
+  }
+  a.btn.primary:hover { filter: brightness(1.05); }
+  .err { color: var(--bad); }
+  .ok { color: var(--good); }
+  .hint { font-size: 12px; color: var(--text-3); margin-top: 14px; }
+  code { font-family: var(--font-mono); font-size: 12px;
+         background: color-mix(in srgb, var(--text) 8%, transparent); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div id="spin" class="spinner"></div>
+    <svg id="ico-ok" class="icon ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    <svg id="ico-err" class="icon err" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+    <h1 id="title">Adding to {{ brand }}…</h1>
+    <p id="msg"></p>
+    <div class="actions" id="actions" style="display:none;">
+      <a class="btn primary" href="/#live">Open dashboard</a>
+      <button class="btn" onclick="window.close()">Close tab</button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </div>
+<script>
+  const BRAND = "{{ brand }}";
+  function qp(k) { try { return new URLSearchParams(location.search).get(k) || ''; } catch (_) { return ''; } }
+  function done(ok, title, msg, hint) {
+    document.getElementById('spin').style.display = 'none';
+    document.getElementById('ico-' + (ok ? 'ok' : 'err')).classList.add('show');
+    document.getElementById('title').textContent = title;
+    document.getElementById('title').className = ok ? 'ok' : 'err';
+    document.getElementById('msg').innerHTML = msg;
+    document.getElementById('actions').style.display = 'flex';
+    if (hint) document.getElementById('hint').innerHTML = hint;
+  }
+  (async function () {
+    const u = qp('u').trim(), site = qp('site').trim(), room = qp('room').trim();
+    if (!u || !site) {
+      done(false, 'Missing details',
+        'The link needs both a username and a site. Try the bookmarklet from a model’s page.');
+      return;
+    }
+    document.getElementById('msg').innerHTML =
+      'Tracking <span class="who">' + u.replace(/[<>&]/g, '') + '</span> on <span class="site">' +
+      site.replace(/[<>&]/g, '') + '</span>';
+    try {
+      const r = await fetch('/api/live/add', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: u, site: site, room_id: room || null })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) {
+        if (r.status === 503) {
+          done(false, 'Live recorder not ready',
+            BRAND + ' is still starting up. Give it a moment, then click the bookmarklet again.');
+        } else {
+          done(false, 'Could not add', (data.error || ('HTTP ' + r.status)));
+        }
+        return;
+      }
+      const dupe = data.already || data.duplicate || data.exists;
+      done(true, dupe ? 'Already tracked' : 'Added!',
+        '<span class="who">' + u.replace(/[<>&]/g, '') + '</span> is now tracked on <span class="site">' +
+        site.replace(/[<>&]/g, '') + '</span>.' +
+        (dupe ? '' : ' Recording starts automatically when they go live.'),
+        'You can close this tab.');
+    } catch (e) {
+      done(false, 'Connection failed',
+        'Could not reach ' + BRAND + '. Is the dashboard running on this machine?',
+        'Expected at <code>' + location.origin + '</code>');
+    }
+  })();
+</script>
+</body>
+</html>
+"""
+
+
 INDEX_HTML = r"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Harvestr – video downloader</title>
-<link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23a0d7ff'/><stop offset='1' stop-color='%232a6cb3'/></linearGradient></defs><circle cx='32' cy='32' r='28' fill='%23181b22' stroke='url(%23g)' stroke-width='2'/><path d='M32 14 L32 40 M22 32 L32 42 L42 32' stroke='url(%23g)' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/><path d='M18 48 L46 48' stroke='url(%23g)' stroke-width='3' stroke-linecap='round'/></svg>"/>
+<title>{{ brand }} video downloader</title>
+<link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='6' y='6' width='52' height='52' rx='14' fill='%23232120'/><path d='M32 14 L32 40 M22 32 L32 42 L42 32' stroke='%23e0a33b' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/><path d='M18 48 L46 48' stroke='%23e0a33b' stroke-width='3.5' stroke-linecap='round'/></svg>"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <style>
+  /* ──────────────────────────────────────────────────────────────────
+     Design tokens. Dark is the default theme; [data-theme="light"] on
+     <html> flips the surface + text + border + accent ramp. Tinted
+     chips/pills/health lights are derived with color-mix() against the
+     current surface token, so they adapt to either theme automatically
+     instead of needing a hand-tuned value per theme.
+     ────────────────────────────────────────────────────────────────── */
+  /* Palette: warm charcoal + a confident gold (the "trove") + a cool teal
+     secondary. Flat color only, no gradients. Deliberately NOT the SaaS
+     blue/indigo-on-near-black look. card-top == card-bot so any surface that
+     still asks for a gradient renders flat. */
   :root {
-    --bg: #0b0d12;
-    --bg-2: #141821;
-    --bg-3: #1c2230;
-    --border: #262c3a;
-    --border-2: #323a4d;
-    --text: #e6e9ef;
-    --text-2: #9aa4b8;
-    --text-3: #6b7691;
-    --accent: #5cb8ff;
-    --accent-2: #2a6cb3;
-    --good: #4ade80;
-    --warn: #fbbf24;
-    --bad: #f87171;
-    --purple: #a78bfa;
+    /* Surfaces (page → card → raised) */
+    --bg: #1a1815;
+    --bg-2: #232120;
+    --bg-3: #2e2b28;
+    --sunken: #121110;        /* code / log viewer (stays dark in both themes) */
+    --card-top: #232120;
+    --card-bot: #232120;
+    --header-bg: #1e1c1a;
+    --th-bg: #1e1c1a;
+    --row-hover: #2a2825;
+    --input-bg: #1a1815;
+    --page-glow: transparent;
+    /* Lines */
+    --border: #363330;
+    --border-2: #49453f;
+    /* Text ramp (warm) */
+    --text: #ece7de;
+    --text-2: #aaa399;
+    --text-3: #7a746b;
+    /* Brand + semantic */
+    --accent: #e0a33b;              /* gold */
+    --accent-2: #c6872a;            /* deep gold (hover / borders) */
+    --accent-contrast: #2a1d07;     /* readable text ON the gold accent */
+    --good: #4cae7c;
+    --warn: #d4842e;
+    --bad: #d9534f;
+    --purple: #4fa396;              /* repurposed to a cool teal secondary */
+    /* Derived */
+    --ring: color-mix(in srgb, var(--accent) 40%, transparent);
+    --shadow: 0 1px 2px #00000033;
+    --shadow-lg: 0 18px 48px #00000066;
+    /* Type */
+    --font-display: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+    --fs-xs: 11px; --fs-sm: 12.5px; --fs-md: 14px; --fs-lg: 17px; --fs-xl: 21px; --fs-2xl: 26px;
+    /* Radius + spacing */
+    --r-sm: 6px; --r-md: 9px; --r-lg: 14px; --r-pill: 999px;
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+    /* Motion */
+    --ease: cubic-bezier(.2, .7, .3, 1);
+    --dur: .18s;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f3efe7;            /* warm paper */
+    --bg-2: #ffffff;
+    --bg-3: #ece7dd;
+    --sunken: #121110;        /* keep terminals/log dark on light theme */
+    --card-top: #ffffff;
+    --card-bot: #ffffff;
+    --header-bg: #fbf9f4;
+    --th-bg: #f0ebe1;
+    --row-hover: #f4efe5;
+    --input-bg: #ffffff;
+    --page-glow: transparent;
+    --border: #e4ddd0;
+    --border-2: #d3caba;
+    --text: #231f18;
+    --text-2: #5e574b;
+    --text-3: #8c8477;
+    --accent: #ad7513;        /* gold, darkened for contrast on paper */
+    --accent-2: #8f6010;
+    --accent-contrast: #ffffff;
+    --good: #2e8b57;
+    --warn: #b0741a;
+    --bad: #c0392b;
+    --purple: #2c7a6e;        /* teal */
+    --shadow: 0 1px 2px #2a211533;
+    --shadow-lg: 0 18px 48px #2a211526;
+    color-scheme: light;
+  }
+  @media (max-width: 600px) {
+    :root { --fs-2xl: 22px; --fs-xl: 19px; }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
+  html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
+  img, svg, video, canvas { max-width: 100%; }
+  /* Any element can be given this to let a wide child (e.g. a table) scroll
+     inside it instead of pushing the page wider. */
+  .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   body {
-    font: 14px/1.55 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: radial-gradient(ellipse at top, #13182580 0%, var(--bg) 60%) fixed, var(--bg);
+    font: 14px/1.55 var(--font-body);
+    background: var(--bg);
     color: var(--text);
     min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
   }
   header {
-    background: linear-gradient(180deg, #151a25, #10141c);
+    background: var(--header-bg);
     padding: 12px 24px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 14px;
     position: sticky; top: 0; z-index: 500;
-    backdrop-filter: blur(8px);
     /* overflow: visible is the default but the sticky + backdrop-filter
        still creates a stacking context that traps tooltips to within its
        own layer. Keep nothing here that clips (no overflow: hidden). */
   }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand svg { width: 30px; height: 30px; }
-  .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -.3px;
-              background: linear-gradient(135deg, #e6e9ef 10%, var(--accent) 90%);
-              -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-  .brand .tagline { color: var(--text-3); font-size: 11.5px; letter-spacing: .3px; }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand .logo {
+    width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
+    background: var(--accent); color: var(--accent-contrast);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .brand .logo svg { width: 20px; height: 20px; }
+  .brand h1 { margin: 0; font-family: var(--font-display); font-size: 21px; font-weight: 600;
+              letter-spacing: -.4px; color: var(--text); line-height: 1.05; white-space: nowrap; }
+  .brand .tagline { color: var(--text-3); font-size: 10.5px; font-weight: 500;
+                    letter-spacing: 1.2px; text-transform: uppercase; white-space: nowrap; }
+  /* Responsive header: wrap to stacked rows on narrow screens instead of
+     overflowing. The controls drop to their own full-width row. */
+  @media (max-width: 820px) {
+    header { flex-wrap: wrap; gap: 10px 12px; padding: 10px 16px; }
+    header .header-spacer { display: none; }
+    header .status-pill { margin-left: auto; }
+    #archive-controls, #live-controls { width: 100%; flex-wrap: wrap; }
+    #archive-controls button, #live-controls button { flex: 1 1 auto; justify-content: center; }
+  }
+  @media (max-width: 560px) {
+    .brand .tagline { display: none; }
+    .tab-bar { order: 5; width: 100%; }
+    .tab-btn { flex: 1 1 auto; justify-content: center; }
+  }
   .status-pill {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px; border-radius: 20px; background: #1a2030;
+    padding: 5px 11px; border-radius: 8px; background: var(--bg-3);
     border: 1px solid var(--border); font-size: 12px; color: var(--text-2);
   }
-  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
-  .status-dot.running { background: var(--good); box-shadow: 0 0 8px #4ade8080; animation: pulse 1.8s infinite; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+  .status-dot.running { background: var(--good); box-shadow: 0 0 8px color-mix(in srgb, var(--good) 50%, transparent); animation: pulse 1.8s infinite; }
   .status-dot.error { background: var(--bad); }
   @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.4;} }
   @keyframes spin { to { transform: rotate(360deg); } }
   .spin { animation: spin 1s linear infinite; transform-origin: 50% 50%; }
   .container { max-width: 1480px; margin: 0 auto; padding: 20px 24px; }
+  @media (max-width: 560px) { .container { padding: 14px 16px; } }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
   @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) { .card { padding: 15px 16px; } }
   .card {
-    background: linear-gradient(180deg, var(--bg-2), #10141c);
-    border: 1px solid var(--border); border-radius: 12px;
+    background: var(--bg-2);
+    border: 1px solid var(--border); border-radius: var(--r-lg);
     padding: 18px 20px; margin-bottom: 18px;
-    box-shadow: 0 1px 3px #00000040, 0 0 0 1px #ffffff05 inset;
+    box-shadow: var(--shadow);
+    min-width: 0;                 /* grid/flex item must be allowed to shrink */
+    overflow-wrap: anywhere;      /* long unbreakable strings wrap, never widen */
   }
+  .grid > * { min-width: 0; }
   .card h2 {
     margin: 0 0 12px 0; font-size: 13px; font-weight: 600;
     color: var(--text-2); text-transform: uppercase; letter-spacing: .8px;
@@ -722,62 +973,66 @@ INDEX_HTML = r"""
 
   button {
     background: var(--bg-3); color: var(--text); border: 1px solid var(--border-2);
-    padding: 7px 14px; border-radius: 7px; cursor: pointer;
-    font-size: 13px; font-weight: 500; font-family: inherit;
-    transition: all .15s; display: inline-flex; align-items: center; gap: 5px;
+    padding: 8px 14px; border-radius: var(--r-md); cursor: pointer;
+    font-size: 13px; font-weight: 500; font-family: inherit; line-height: 1.2;
+    transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+                transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease), filter var(--dur) var(--ease);
+    display: inline-flex; align-items: center; gap: 6px;
   }
-  button:hover { background: #2a3248; border-color: #3d4662; }
+  button:hover { background: color-mix(in srgb, var(--bg-3) 70%, var(--text) 8%); border-color: var(--border-2); }
+  button:active { transform: scale(.96); }
+  @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
+  button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ring); }
   /* Inline SVG icons inside buttons/badges: never let them shrink in a flex
      row, and keep the stroke from looking heavier than the label next to it. */
   .ic { flex: 0 0 auto; vertical-align: -.125em; }
   button .ic { opacity: .85; }
   button:hover .ic { opacity: 1; }
   button:disabled .ic { opacity: .5; }
-  /* "Currently downloading" — a disabled button alone reads as "unavailable",
+  /* "Currently downloading", a disabled button alone reads as "unavailable",
      which is indistinguishable from "busy". This says which one it is. */
   button.is-active { opacity: 1 !important; cursor: default; }
-  button.primary.is-active {
-    background: linear-gradient(180deg, #2f6ea8, #24507e);
-    border-color: #4c9bf5;
-  }
+  button.primary.is-active { background: var(--accent-2); border-color: var(--accent-2); }
   button.is-active .ic { opacity: 1; animation: pulse 1.6s ease-in-out infinite; }
-  button.primary { background: linear-gradient(180deg, #3b8ce6, #2a6cb3);
-                   border-color: #3b8ce6; color: white; font-weight: 600; }
-  button.primary:hover { background: linear-gradient(180deg, #4c9bf5, #3478c0); }
-  button.danger { background: linear-gradient(180deg, #e65252, #a8381b);
-                  border-color: #e65252; color: white; font-weight: 600; }
-  button.danger:hover { background: linear-gradient(180deg, #f56363, #c04830); }
-  button.success { background: linear-gradient(180deg, #48d37c, #2ea85c);
-                   border-color: #48d37c; color: white; }
-  button.warn { background: linear-gradient(180deg, #f0a53a, #c6781b);
-                border-color: #f0a53a; color: #1a1206; font-weight: 600; }
-  button.warn:hover { background: linear-gradient(180deg, #ffb84f, #d78825); }
-  button.ghost { background: transparent; }
-  button.ghost:hover { background: var(--bg-3); }
-  button:disabled { opacity: 0.35; cursor: not-allowed; }
-  button.xs { padding: 3px 8px; font-size: 11px; border-radius: 5px; }
+  button.primary { background: var(--accent); border-color: var(--accent);
+                   color: var(--accent-contrast); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.06); }
+  button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+  button.danger:hover { filter: brightness(1.06); }
+  button.success { background: var(--good); border-color: var(--good); color: #fff; font-weight: 600; }
+  button.success:hover { filter: brightness(1.06); }
+  button.warn { background: var(--warn); border-color: var(--warn); color: #231402; font-weight: 600; }
+  button.warn:hover { filter: brightness(1.06); }
+  button.ghost { background: transparent; border-color: var(--border); }
+  button.ghost:hover { background: var(--bg-3); border-color: var(--border-2); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; filter: none; transform: none; }
+  button:disabled:hover { background: var(--bg-3); border-color: var(--border-2); }
+  button.primary:disabled:hover, button.danger:disabled:hover,
+  button.success:disabled:hover, button.warn:disabled:hover { filter: none; }
+  button.xs { padding: 4px 9px; font-size: 11px; border-radius: var(--r-sm); gap: 4px; }
 
-  input[type="text"], input[type="password"], textarea, select {
-    width: 100%; background: var(--bg); color: var(--text);
-    border: 1px solid var(--border); border-radius: 7px;
+  input[type="text"], input[type="password"], input[type="number"], textarea, select {
+    width: 100%; background: var(--input-bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: var(--r-sm);
     padding: 8px 10px; font-size: 13px; font-family: inherit;
-    transition: border-color .15s;
+    transition: border-color .15s, box-shadow .15s;
   }
   input:focus, textarea:focus, select:focus {
-    outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px #5cb8ff20;
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring);
   }
+  input::placeholder, textarea::placeholder { color: var(--text-3); }
   textarea { resize: vertical; min-height: 100px; }
 
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); }
-  th { background: #10141c; font-weight: 600; color: var(--text-2); position: sticky; top: 0;
+  th { background: var(--th-bg); font-weight: 600; color: var(--text-2); position: sticky; top: 0;
        text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
   tbody tr { transition: background .12s; }
-  tbody tr:hover { background: #1a2030; }
+  tbody tr:hover { background: var(--row-hover); }
   td.mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: 11.5px; color: var(--text-2); }
 
   .log-viewer {
-    background: #06070c; color: #c8d0da; border: 1px solid var(--border);
+    background: var(--sunken); color: #c8d0da; border: 1px solid var(--border);
     border-radius: 8px; padding: 10px 12px; height: 320px; overflow: auto;
     font-family: "JetBrains Mono", Consolas, monospace;
     font-size: 11.5px; white-space: pre-wrap; line-height: 1.45;
@@ -788,16 +1043,16 @@ INDEX_HTML = r"""
   .log-viewer .DEBUG { color: var(--text-3); }
 
   .pill {
-    display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px;
+    display: inline-block; padding: 2px 8px; border-radius: 7px; font-size: 11px;
     background: var(--bg-3); color: var(--text-2); border: 1px solid var(--border-2);
     font-weight: 500;
   }
-  .pill.ok { background: #103d1d; color: #6dea8c; border-color: #225a2d; }
-  .pill.fail { background: #3d1010; color: #ea6d6d; border-color: #5a2225; }
-  .pill.private { background: #3d3010; color: #eac96d; border-color: #5a4522; }
-  .pill.info { background: #0f2941; color: #6db7ea; border-color: #1e4773; }
-  .pill.custom { background: #2b1a4d; color: #b79cff; border-color: #432a70; }
-  .pill.ytdlp { background: #1a3a4d; color: #6fcdef; border-color: #285573; }
+  .pill.ok { background: color-mix(in srgb, var(--good) 16%, var(--bg-2)); color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, var(--bg-2)); }
+  .pill.fail { background: color-mix(in srgb, var(--bad) 16%, var(--bg-2)); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, var(--bg-2)); }
+  .pill.private { background: color-mix(in srgb, var(--warn) 16%, var(--bg-2)); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--bg-2)); }
+  .pill.info { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--bg-2)); }
+  .pill.custom { background: color-mix(in srgb, var(--purple) 16%, var(--bg-2)); color: var(--purple); border-color: color-mix(in srgb, var(--purple) 40%, var(--bg-2)); }
+  .pill.ytdlp { background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); color: color-mix(in srgb, var(--accent) 85%, var(--text)); border-color: color-mix(in srgb, var(--accent) 35%, var(--bg-2)); }
 
   .flex { display: flex; gap: 10px; align-items: center; }
   .mb { margin-bottom: 12px; }
@@ -824,7 +1079,7 @@ INDEX_HTML = r"""
     margin-bottom: 4px; cursor: pointer; transition: all .12s;
   }
   .perf-row:hover { background: var(--bg-3); border-color: var(--border); }
-  .perf-row.selected { background: linear-gradient(90deg, #2a6cb340, #2a6cb310);
+  .perf-row.selected { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2));
                         border-color: var(--accent-2); }
   .perf-row .name { font-weight: 500; }
   .perf-row .count { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
@@ -834,35 +1089,30 @@ INDEX_HTML = r"""
   @media (max-width: 768px) { .stats { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 480px) { .stats { grid-template-columns: 1fr; } }
   .stat-box {
-    background: linear-gradient(180deg, var(--bg-2), #10141c);
-    border: 1px solid var(--border); border-radius: 10px;
-    padding: 14px 16px; text-align: left; position: relative; overflow: hidden;
+    background: var(--bg-2);
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    padding: 15px 16px 14px; text-align: left; min-width: 0;
   }
-  .stat-box::before {
-    content: ''; position: absolute; left: 0; top: 0; width: 3px; height: 100%;
-    background: var(--accent);
-  }
-  .stat-box .value { font-size: 22px; font-weight: 700; color: var(--text); }
-  .stat-box .label { font-size: 11px; color: var(--text-3); margin-top: 2px;
-                     text-transform: uppercase; letter-spacing: .5px; }
-  .stat-box.good::before { background: var(--good); }
+  .stat-box .value { font-family: var(--font-display); font-size: var(--fs-2xl); font-weight: 600;
+                     color: var(--text); line-height: 1.1; letter-spacing: -.5px;
+                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-box .label { font-size: 11px; color: var(--text-3); margin-top: 4px;
+                     text-transform: uppercase; letter-spacing: .5px; display: flex; align-items: center; gap: 4px; }
   .stat-box.good .value { color: var(--good); }
-  .stat-box.bad::before { background: var(--bad); }
   .stat-box.bad .value { color: var(--bad); }
-  .stat-box.warn::before { background: var(--warn); }
   .stat-box.warn .value { color: var(--warn); }
 
   /* RAG health light */
-  .health-pill { display: inline-flex; align-items: center; gap: 9px; padding: 7px 14px;
-                 border-radius: 20px; font-size: 13px; font-weight: 600; margin-bottom: 14px;
+  .health-pill { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px;
+                 border-radius: 8px; font-size: 13px; font-weight: 600; margin-bottom: 14px;
                  border: 1px solid var(--border); max-width: 100%; }
   .health-pill .hp-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
   .health-pill .hp-uptime { color: var(--text-3); font-weight: 400; font-size: 11.5px; margin-left: 4px; }
-  .health-pill.green { color: var(--good); background: #0e1f15; }
+  .health-pill.green { color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--bg-2)); border-color: color-mix(in srgb, var(--good) 30%, var(--bg-2)); }
   .health-pill.green .hp-dot { background: var(--good); box-shadow: 0 0 8px var(--good); }
-  .health-pill.amber { color: var(--warn); background: #241d0a; }
+  .health-pill.amber { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, var(--bg-2)); border-color: color-mix(in srgb, var(--warn) 32%, var(--bg-2)); }
   .health-pill.amber .hp-dot { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
-  .health-pill.red   { color: var(--bad);  background: #2a1013; }
+  .health-pill.red   { color: var(--bad);  background: color-mix(in srgb, var(--bad) 15%, var(--bg-2)); border-color: color-mix(in srgb, var(--bad) 34%, var(--bg-2)); }
   .health-pill.red .hp-dot { background: var(--bad); box-shadow: 0 0 8px var(--bad); animation: hp-pulse 1.2s infinite; }
   @keyframes hp-pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
@@ -885,7 +1135,7 @@ INDEX_HTML = r"""
   .vpn-toggle.on .knob { left: 18px; background: var(--good); }
   .vpn-toggle:disabled { opacity: .5; cursor: wait; }
   .mon-site-dots { display: flex; flex-wrap: wrap; gap: 6px; }
-  .site-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 8px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+  .site-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 8px; border-radius: 7px; background: var(--bg); border: 1px solid var(--border); }
   .site-dot .d { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
   .site-dot .d.green { background: var(--good); } .site-dot .d.amber { background: var(--warn); }
   .site-dot .d.red { background: var(--bad); box-shadow: 0 0 6px var(--bad); }
@@ -899,10 +1149,32 @@ INDEX_HTML = r"""
   .site-dot.tog.busy { opacity: .4; pointer-events: none; }
   .site-dot .off-tag { font-size: 9.5px; letter-spacing: .4px; color: var(--text-3); border: 1px solid var(--border); border-radius: 6px; padding: 0 3px; }
   .mon-list { max-height: 180px; overflow-y: auto; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
-  .mon-list .ev { display: flex; gap: 8px; padding: 2px 4px; border-radius: 4px; }
-  .mon-list .ev .t { color: var(--text-3); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+  .mon-list .ev { display: flex; align-items: center; gap: 8px; padding: 4px 5px; border-radius: 5px; position: relative; }
+  .mon-list .ev:hover { background: var(--row-hover); }
+  .mon-list .ev .lv { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; background: var(--text-3); }
+  .mon-list .ev.WARNING .lv { background: var(--warn); }
+  .mon-list .ev.ERROR .lv { background: var(--bad); }
+  .mon-list .ev .t { color: var(--text-3); flex: 0 0 auto; font-variant-numeric: tabular-nums; font-size: 11px; }
   .mon-list .ev.WARNING .m { color: var(--warn); } .mon-list .ev.ERROR .m { color: var(--bad); }
-  .mon-list .ev .m { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mon-list .ev .m { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+  .mon-list .ev .n { flex: 0 0 auto; font-size: 10px; font-weight: 700; color: var(--text-3);
+                     background: color-mix(in srgb, var(--text) 10%, transparent); padding: 0 5px; border-radius: 8px; }
+  .mon-list .ev .x { flex: 0 0 auto; cursor: pointer; color: var(--text-3); opacity: 0; font-size: 13px;
+                     line-height: 1; padding: 0 2px; border: none; background: none; transition: opacity .12s; }
+  .mon-list .ev:hover .x { opacity: 1; }
+  .mon-list .ev .x:hover { color: var(--bad); }
+  /* Alert toolbar in the card title */
+  .alert-count { font-size: 10px; font-weight: 700; color: #fff; background: var(--bad);
+                 border-radius: 8px; padding: 0 6px; min-width: 16px; text-align: center; }
+  .alert-tools { display: flex; align-items: center; gap: 3px; text-transform: none; letter-spacing: 0; }
+  .alert-seg, .alert-clear {
+    font: inherit; font-size: 10.5px; font-weight: 600; cursor: pointer;
+    padding: 3px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text-3);
+  }
+  .alert-seg:hover, .alert-clear:hover { color: var(--text); border-color: var(--border-2); }
+  .alert-seg.active { background: var(--accent-2); color: #fff; border-color: var(--accent); }
+  .alert-clear { margin-left: 4px; }
   .mon-list .toprow { display: flex; justify-content: space-between; gap: 8px; padding: 2px 4px; }
   .mon-list .toprow .mb { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
   .mon-list .toprow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -915,7 +1187,7 @@ INDEX_HTML = r"""
     border-radius: 5px; cursor: pointer; color: var(--text-2); transition: all .12s;
   }
   .site-tabs .tab.active { background: var(--bg-3); color: var(--accent); font-weight: 600; }
-  .site-tabs .tab:hover:not(.active) { background: #1a2030; }
+  .site-tabs .tab:hover:not(.active) { background: var(--row-hover); }
   .site-list { max-height: clamp(150px, 40vh, 300px); overflow-y: auto; padding: 2px;
                background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
   .site-row {
@@ -923,7 +1195,7 @@ INDEX_HTML = r"""
     padding: 6px 10px; border-radius: 5px;
     cursor: pointer; font-size: 12.5px; transition: background .1s;
   }
-  .site-row:hover { background: #1a2030; }
+  .site-row:hover { background: var(--row-hover); }
   .site-row input { margin: 0; accent-color: var(--accent); width: 14px; height: 14px; }
   .site-row .site-name { font-weight: 500; flex: 1; }
   .site-row .site-badge { font-size: 10px; padding: 1px 6px; border-radius: 8px;
@@ -937,7 +1209,7 @@ INDEX_HTML = r"""
   .site-row .auth-icon[data-status="none"] { color: var(--text-3); }
 
   /* Progress bar */
-  .progress-card { padding: 16px 20px; background: linear-gradient(180deg, #0e2036, #0b1726);
+  .progress-card { padding: 16px 20px; background: color-mix(in srgb, var(--accent) 10%, var(--bg-2));
                     border: 1px solid #1e4773; }
   .progress-card h2 { color: var(--accent); }
   .dl-active { margin-bottom: 10px; padding: 10px 12px;
@@ -969,7 +1241,7 @@ INDEX_HTML = r"""
   }
   .progress-bar .fill {
     height: 100%; width: 0;
-    background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--purple));
+    background: var(--accent);
     background-size: 200% 100%; animation: shimmer 2.5s linear infinite;
     transition: width .3s;
   }
@@ -1037,7 +1309,7 @@ INDEX_HTML = r"""
     text-decoration-color: var(--accent);
   }
 
-  /* Tooltips – use max z-index + escape via filter so cards can't clip */
+  /* Tooltips, use max z-index + escape via filter so cards can't clip */
   [data-tip] { position: relative; }
   [data-tip]:hover::after,
   [data-tip]:focus-visible::after {
@@ -1103,7 +1375,7 @@ INDEX_HTML = r"""
     animation-name: tip-in-down;
   }
 
-  /* Cards need visible overflow so tooltips can escape – but inner panels
+  /* Cards need visible overflow so tooltips can escape, but inner panels
      with internal scroll areas keep their overflow for real content. */
   .card { overflow: visible; }
 
@@ -1122,9 +1394,9 @@ INDEX_HTML = r"""
   .auth-site .header .status {
     font-size: 10.5px; padding: 2px 8px; border-radius: 8px;
   }
-  .auth-site .status.ok { background: #103d1d; color: #6dea8c; }
-  .auth-site .status.partial { background: #3d3010; color: #eac96d; }
-  .auth-site .status.none { background: #3d1010; color: #ea6d6d; }
+  .auth-site .status.ok { background: color-mix(in srgb, var(--good) 16%, var(--bg-2)); color: var(--good); }
+  .auth-site .status.partial { background: color-mix(in srgb, var(--warn) 16%, var(--bg-2)); color: var(--warn); }
+  .auth-site .status.none { background: color-mix(in srgb, var(--bad) 16%, var(--bg-2)); color: var(--bad); }
   .auth-site .why { color: var(--text-3); font-size: 12px; margin-bottom: 6px; }
   .auth-site .cookies { font-size: 11.5px; color: var(--text-2); }
   .auth-site .cookies code { background: var(--bg-3); padding: 1px 5px;
@@ -1133,7 +1405,7 @@ INDEX_HTML = r"""
   .auth-site details summary { cursor: pointer; color: var(--accent);
                                 font-size: 12px; padding: 3px 0; }
 
-  /* Toasts – stacking container */
+  /* Toasts, stacking container */
   #toast-stack {
     position: fixed; top: 74px; right: 24px; z-index: 2000;
     display: flex; flex-direction: column; gap: 8px; max-width: min(420px, 90vw);
@@ -1141,18 +1413,18 @@ INDEX_HTML = r"""
   }
   #toast-stack .toast-item {
     padding: 12px 16px;
-    background: linear-gradient(180deg, #2f8ae0, #2a6cb3);
-    color: white; border-radius: 8px; font-size: 13px; font-weight: 500;
-    box-shadow: 0 6px 20px #00000080;
-    border: 1px solid #3b8ce6;
+    background: var(--accent);
+    color: var(--accent-contrast); border-radius: var(--r-md); font-size: 13px; font-weight: 600;
+    box-shadow: var(--shadow-lg);
+    border: 1px solid var(--accent-2);
     animation: toast-in .28s cubic-bezier(.2,.9,.3,1.4);
     pointer-events: auto;
     display: flex; align-items: center; gap: 10px;
   }
   #toast-stack .toast-item.hide { animation: toast-out .25s forwards; }
-  #toast-stack .toast-item.error { background: linear-gradient(180deg, #e85656, #a8381b); border-color: #e85656; }
-  #toast-stack .toast-item.success { background: linear-gradient(180deg, #34c26e, #1b7d3b); border-color: #34c26e; }
-  #toast-stack .toast-item.info { background: linear-gradient(180deg, #5a5e7e, #323546); border-color: #525879; }
+  #toast-stack .toast-item.error { background: var(--bad); border-color: var(--bad); color: #fff; }
+  #toast-stack .toast-item.success { background: var(--good); border-color: var(--good); color: #fff; }
+  #toast-stack .toast-item.info { background: var(--bg-3); border-color: var(--border-2); color: var(--text); }
   #toast-stack .toast-item .icon-small { flex-shrink: 0; width: 15px; height: 15px; opacity: .9; }
   @keyframes toast-in {
     0%   { opacity: 0; transform: translateY(-14px) scale(.92); }
@@ -1194,9 +1466,9 @@ INDEX_HTML = r"""
     background: var(--bg-3); margin-bottom: 10px;
   }
   .dialog-head .icon-wrap svg { width: 20px; height: 20px; }
-  .dialog-head.danger  .icon-wrap { background: #3d1010; color: var(--bad); }
-  .dialog-head.warn    .icon-wrap { background: #3d3010; color: var(--warn); }
-  .dialog-head.info    .icon-wrap { background: #0f2941; color: var(--accent); }
+  .dialog-head.danger  .icon-wrap { background: color-mix(in srgb, var(--bad) 18%, var(--bg-2)); color: var(--bad); }
+  .dialog-head.warn    .icon-wrap { background: color-mix(in srgb, var(--warn) 18%, var(--bg-2)); color: var(--warn); }
+  .dialog-head.info    .icon-wrap { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); }
   .dialog-head h3 { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
   .dialog-head .msg { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
   .dialog-head .msg code { background: var(--bg-3); padding: 1px 6px; border-radius: 3px;
@@ -1244,7 +1516,7 @@ INDEX_HTML = r"""
   .livesettings-head {
     padding: 18px 22px 14px; display: flex; align-items: flex-start; gap: 12px;
     border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, #10182a, var(--bg-2));
+    background: var(--bg-2);
   }
   .livesettings-head h3 {
     margin: 0; font-size: 16.5px; font-weight: 700;
@@ -1285,7 +1557,7 @@ INDEX_HTML = r"""
   }
   .ls-row input[type="number"]:focus {
     outline: none; border-color: var(--accent);
-    box-shadow: 0 0 0 2px #5cb8ff30;
+    box-shadow: 0 0 0 3px var(--ring);
   }
   .ls-row.switch-row { grid-template-columns: 1fr auto; }
 
@@ -1305,7 +1577,7 @@ INDEX_HTML = r"""
     transition: .2s; border-radius: 50%;
   }
   .switch input:checked + .slider {
-    background: linear-gradient(180deg, #3b8ce6, #2a6cb3);
+    background: var(--accent);
     border-color: var(--accent);
   }
   .switch input:checked + .slider::before {
@@ -1323,16 +1595,15 @@ INDEX_HTML = r"""
     border: 1px solid var(--border-2); border-radius: 7px; cursor: pointer;
     font-size: 13px; font-weight: 500; transition: all .15s;
   }
-  .file-btn:hover { background: #2a3248; border-color: #3d4662; }
+  .file-btn:hover { background: color-mix(in srgb, var(--bg-3) 70%, var(--text) 8%); border-color: var(--border-2); }
 
-  /* Skeleton loaders */
+  /* Skeleton loaders (flat + opacity pulse, no gradient) */
   .skel {
-    background: linear-gradient(90deg, var(--bg-3) 25%, #252a38 50%, var(--bg-3) 75%);
-    background-size: 200% 100%;
+    background: var(--bg-3);
     animation: skel 1.4s ease-in-out infinite;
     border-radius: 4px;
   }
-  @keyframes skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  @keyframes skel { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
 
   .muted { color: var(--text-3); font-size: 11.5px; }
   .clickable { cursor: pointer; }
@@ -1358,7 +1629,7 @@ INDEX_HTML = r"""
   .filter-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   .filter-row input, .filter-row select { width: auto; min-width: 120px; }
   .filter-row .chip {
-    padding: 4px 10px; border-radius: 20px; background: var(--bg-3);
+    padding: 4px 10px; border-radius: 8px; background: var(--bg-3);
     border: 1px solid var(--border-2); font-size: 11.5px; cursor: pointer;
     color: var(--text-2); transition: all .12s;
   }
@@ -1379,7 +1650,7 @@ INDEX_HTML = r"""
   .tab-btn.active { background: var(--bg-3); color: var(--accent);
                     border-color: var(--border-2); font-weight: 600; }
   .tab-btn .tab-badge {
-    padding: 1px 7px; border-radius: 10px; font-size: 11px;
+    padding: 1px 7px; border-radius: 7px; font-size: 11px;
     background: var(--good); color: #06121a; font-weight: 700; line-height: 1.2;
     margin-left: 2px;
   }
@@ -1394,7 +1665,7 @@ INDEX_HTML = r"""
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   }
   .live-card {
-    background: linear-gradient(180deg, var(--bg-2), #10141c);
+    background: var(--bg-2);
     border: 1px solid var(--border); border-radius: 12px;
     padding: 14px 16px; transition: border-color .15s, transform .15s;
     position: relative; overflow: hidden;
@@ -1406,7 +1677,7 @@ INDEX_HTML = r"""
   }
   .live-card.recording::before {
     content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
-    background: linear-gradient(90deg, transparent, var(--good), transparent);
+    background: var(--good);
     animation: scan 2s linear infinite;
   }
   @keyframes scan {
@@ -1425,8 +1696,8 @@ INDEX_HTML = r"""
     width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
   }
   .live-card .state-dot.good     { background: var(--good);  box-shadow: 0 0 6px #4ade80; animation: pulse-dot 1.5s ease-in-out infinite; }
-  .live-card .state-dot.accent   { background: var(--accent); box-shadow: 0 0 6px #5cb8ff; }
-  .live-card .state-dot.purple   { background: var(--purple); box-shadow: 0 0 6px #a78bfa; }
+  .live-card .state-dot.accent   { background: var(--accent); box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .live-card .state-dot.purple   { background: var(--purple); box-shadow: 0 0 6px color-mix(in srgb, var(--purple) 70%, transparent); }
   .live-card .state-dot.warn     { background: var(--warn);   box-shadow: 0 0 6px #fbbf2450; }
   .live-card .state-dot.bad      { background: var(--bad);    box-shadow: 0 0 6px #f87171; }
   .live-card .state-dot.text-3   { background: #3a4253; }
@@ -1444,17 +1715,17 @@ INDEX_HTML = r"""
   .live-card .actions button.icon-only { flex: 0 0 34px; padding: 6px; }
   .live-card .actions button svg { width: 12px; height: 12px; }
 
-  /* Thumbnail header – shown when the site returned an avatar/preview */
+  /* Thumbnail header, shown when the site returned an avatar/preview */
   .live-card .hero {
     margin: -14px -16px 10px -16px;
     height: 90px;
     background-size: cover; background-position: center;
-    background-color: #0e1421;
+    background-color: var(--bg-3);
     position: relative; overflow: hidden;
   }
   .live-card .hero::after {
     content: ''; position: absolute; inset: 0;
-    background: linear-gradient(180deg, transparent 30%, #10141c 100%);
+    box-shadow: inset 0 -42px 30px -26px var(--card-bot);
   }
   .live-card .hero.small { height: 52px; }
 
@@ -1464,14 +1735,14 @@ INDEX_HTML = r"""
   }
   .live-card .badge {
     font-size: 10.5px; padding: 1px 7px; border-radius: 11px;
-    background: #121826; color: var(--text-2); border: 1px solid var(--border);
+    background: var(--bg-3); color: var(--text-2); border: 1px solid var(--border);
     display: inline-flex; align-items: center; gap: 3px; line-height: 1.5;
   }
-  .live-card .badge.country { background: #0e1e2e; color: #7fd0ff; }
-  .live-card .badge.age { background: #1e1830; color: #c8a8ff; }
-  .live-card .badge.language { background: #11241e; color: #5ee2a6; }
-  .live-card .badge.viewers { background: #2a1211; color: #ff9595; }
-  .live-card .badge.duration { background: #13171f; color: #ffc878; }
+  .live-card .badge.country { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: color-mix(in srgb, var(--accent) 80%, var(--text)); border-color: color-mix(in srgb, var(--accent) 32%, var(--bg-2)); }
+  .live-card .badge.age { background: color-mix(in srgb, var(--purple) 16%, var(--bg-2)); color: color-mix(in srgb, var(--purple) 78%, var(--text)); border-color: color-mix(in srgb, var(--purple) 32%, var(--bg-2)); }
+  .live-card .badge.language { background: color-mix(in srgb, var(--good) 16%, var(--bg-2)); color: color-mix(in srgb, var(--good) 80%, var(--text)); border-color: color-mix(in srgb, var(--good) 30%, var(--bg-2)); }
+  .live-card .badge.viewers { background: color-mix(in srgb, var(--bad) 15%, var(--bg-2)); color: color-mix(in srgb, var(--bad) 80%, var(--text)); border-color: color-mix(in srgb, var(--bad) 30%, var(--bg-2)); }
+  .live-card .badge.duration { background: color-mix(in srgb, var(--warn) 16%, var(--bg-2)); color: color-mix(in srgb, var(--warn) 82%, var(--text)); border-color: color-mix(in srgb, var(--warn) 32%, var(--bg-2)); }
   .live-card .badge .mini-dot {
     width: 5px; height: 5px; border-radius: 50%; display: inline-block;
   }
@@ -1480,16 +1751,16 @@ INDEX_HTML = r"""
     font-size: 10.5px; line-height: 1.4;
   }
   .live-card .tag-chip {
-    background: #0b1322; border: 1px solid #1c2438;
-    color: #7aa4cf; padding: 1px 6px; border-radius: 10px;
+    background: var(--input-bg); border: 1px solid var(--border);
+    color: color-mix(in srgb, var(--accent) 70%, var(--text)); padding: 1px 6px; border-radius: 10px;
   }
 
   /* Freq/history row */
   .live-card .freq-grid {
     display: grid; grid-template-columns: 1fr 1fr;
     gap: 4px 10px; font-size: 11px; margin-bottom: 10px;
-    padding: 7px 9px; background: #0b1320; border-radius: 6px;
-    border: 1px solid #141c2d;
+    padding: 7px 9px; background: var(--input-bg); border-radius: 6px;
+    border: 1px solid var(--border);
   }
   .live-card .freq-grid .k {
     color: var(--text-3); font-family: "JetBrains Mono", monospace; font-size: 10px;
@@ -1509,23 +1780,22 @@ INDEX_HTML = r"""
   .live-card.paused-state::after {
     content: 'PAUSED'; position: absolute; top: 10px; right: 12px;
     font-size: 9.5px; font-weight: 700; letter-spacing: 1px;
-    color: var(--warn); background: #1f1508; padding: 2px 7px;
-    border-radius: 4px; border: 1px solid #5a4a1e;
+    color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--bg-2)); padding: 2px 7px;
+    border-radius: 4px; border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--bg-2));
   }
   .live-card.live-now {
-    background: linear-gradient(180deg, #0d2916, #10141c);
-    border-color: #2f7d42;
+    background: color-mix(in srgb, var(--good) 12%, var(--bg-2));
+    border-color: color-mix(in srgb, var(--good) 45%, var(--bg-2));
   }
   .live-card.live-now::after {
-    content: '● LIVE'; position: absolute; top: 10px; right: 12px;
+    content: 'LIVE'; position: absolute; top: 10px; right: 12px;
     font-size: 10px; font-weight: 700; letter-spacing: .5px;
-    color: #5ee2a6; background: #072416; padding: 2px 8px;
-    border-radius: 4px; border: 1px solid #145a3b;
+    color: var(--good); background: color-mix(in srgb, var(--good) 18%, var(--bg-2)); padding: 2px 8px;
+    border-radius: 4px; border: 1px solid color-mix(in srgb, var(--good) 40%, var(--bg-2));
     animation: pulse-dot 1.5s ease-in-out infinite;
   }
 
   /* Stat-box accent variant */
-  .stat-box.accent::before { background: var(--accent); }
   .stat-box.accent .value { color: var(--accent); }
 
   /* Command palette */
@@ -1556,12 +1826,49 @@ INDEX_HTML = r"""
   #palette-list .pcmd .desc { color: var(--text-3); font-size: 11.5px; margin-left: 4px; }
   .palette-footer {
     padding: 8px 14px; font-size: 11.5px; border-top: 1px solid var(--border);
-    display: flex; gap: 14px;
+    display: flex; gap: 16px;
+  }
+  .palette-footer .pf { display: inline-flex; align-items: center; gap: 5px; }
+  /* Keyboard-shortcut chip */
+  .kbd-chip {
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; line-height: 1;
+    color: var(--text-2); background: var(--bg-3); border: 1px solid var(--border-2);
+    border-radius: 5px; padding: 3px 6px; white-space: nowrap;
   }
 
   /* Sort chips */
-  .chip[data-sort] { background: var(--bg); }
-  .chip[data-sort].active { background: var(--accent-2); color: white; border-color: var(--accent); }
+  .chip[data-sort], .chip[data-disk-sort] { background: var(--bg); }
+  .chip[data-sort].active, .chip[data-disk-sort].active { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
+
+  /* Add-from-browser bookmarklet card */
+  .bkm-grab { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .bkm-btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 20px; border-radius: var(--r-md); cursor: grab;
+    font-size: 13.5px; font-weight: 700; text-decoration: none; color: var(--accent-contrast);
+    background: var(--accent);
+    border: 1px solid var(--accent); box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 28%, transparent);
+    user-select: none; white-space: nowrap;
+    transition: transform var(--dur) var(--ease), filter var(--dur) var(--ease);
+  }
+  .bkm-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
+  .bkm-btn:active { cursor: grabbing; transform: translateY(0); }
+  .bkm-btn svg { stroke: var(--accent-contrast); }
+  .bkm-arrow { color: var(--text-3); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  @media (max-width: 520px) { .bkm-arrow { display: none; } }
+
+  /* Theme toggle button in the header */
+  .theme-toggle {
+    width: 34px; height: 34px; padding: 0; justify-content: center;
+    border-radius: var(--r-md); background: var(--bg-3); border: 1px solid var(--border-2);
+    color: var(--text-2); flex: 0 0 auto;
+  }
+  .theme-toggle:hover { color: var(--text); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  .theme-toggle .moon { display: none; }
+  .theme-toggle .sun  { display: block; }
+  :root[data-theme="light"] .theme-toggle .moon { display: block; }
+  :root[data-theme="light"] .theme-toggle .sun  { display: none; }
 
   /* Disk / Storage */
   .drive-bar {
@@ -1570,9 +1877,9 @@ INDEX_HTML = r"""
     transition: all .3s;
   }
   .drive-bar .seg { height: 100%; transition: width .4s ease; }
-  .drive-bar .seg-archive { background: linear-gradient(90deg, var(--accent), var(--purple)); }
+  .drive-bar .seg-archive { background: var(--accent); }
   .drive-bar .seg-used    { background: var(--bg-3); }
-  .drive-bar .seg-free    { background: linear-gradient(90deg, #2a543a, #3a7d52); }
+  .drive-bar .seg-free    { background: var(--good); }
   .drive-legend {
     display: flex; gap: 16px; font-size: 12px; padding: 8px 4px 0;
     flex-wrap: wrap;
@@ -1581,7 +1888,7 @@ INDEX_HTML = r"""
     display: inline-block; width: 10px; height: 10px; border-radius: 2px;
     margin-right: 4px; vertical-align: middle;
   }
-  .drive-legend .sw-archive { background: linear-gradient(135deg, var(--accent), var(--purple)); }
+  .drive-legend .sw-archive { background: var(--accent); }
   .drive-legend .sw-used    { background: var(--bg-3); border: 1px solid var(--border-2); }
   .drive-legend .sw-free    { background: #3a7d52; }
 
@@ -1599,7 +1906,7 @@ INDEX_HTML = r"""
     border: 1px solid var(--border);
   }
   .disk-perf-row .pmeter-fill {
-    height: 100%; background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--purple));
+    height: 100%; background: var(--accent);
     transition: width .3s;
   }
   .disk-perf-row .psize { text-align: right; font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--text-2); }
@@ -1610,12 +1917,12 @@ INDEX_HTML = r"""
 
   /* Repair progress banner (Live tab) */
   .repair-banner {
-    background: linear-gradient(180deg, #0e2036, #0b1726);
+    background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
     border: 1px solid #1e4773; border-radius: 12px;
     padding: 12px 16px; margin-bottom: 14px;
   }
-  .repair-banner.done { background: linear-gradient(180deg, #0d2916, #10141c); border-color: #2f7d42; }
-  .repair-banner.error { background: linear-gradient(180deg, #29100d, #1a0f14); border-color: #6b2a2a; }
+  .repair-banner.done { background: color-mix(in srgb, var(--good) 12%, var(--bg-2)); border-color: #2f7d42; }
+  .repair-banner.error { background: color-mix(in srgb, var(--bad) 12%, var(--bg-2)); border-color: #6b2a2a; }
   .repair-banner-inner { display: flex; flex-direction: column; gap: 8px; }
   .repair-banner-head {
     display: flex; align-items: center; gap: 8px; font-size: 13px;
@@ -1636,7 +1943,7 @@ INDEX_HTML = r"""
   }
   .repair-progress-bar .fill {
     height: 100%; width: 0;
-    background: linear-gradient(90deg, var(--accent-2), var(--accent), var(--purple));
+    background: var(--accent);
     background-size: 200% 100%; animation: shimmer 2.5s linear infinite;
     transition: width .3s;
   }
@@ -1661,7 +1968,7 @@ INDEX_HTML = r"""
   }
   .repair-counts .repair-chip.ok        { background: #0b1320; color: var(--text-3); }
   .repair-counts .repair-chip.remuxed   { background: #0d2916; color: #5ee2a6; border-color: #145a3b; }
-  .repair-counts .repair-chip.reencoded { background: #0e1e2e; color: #7fd0ff; border-color: #1d4468; }
+  .repair-counts .repair-chip.reencoded { background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, var(--bg-2)); }
   .repair-counts .repair-chip.deleted   { background: #2a1211; color: #ff9595; border-color: #6b2a2a; }
   .repair-counts .repair-chip.failed    { background: #1f1508; color: var(--warn); border-color: #5a4a1e; }
 
@@ -1699,29 +2006,32 @@ INDEX_HTML = r"""
   }
   .empty-state .big-icon { width: 48px; height: 48px; margin-bottom: 12px; color: var(--border-2); }
 </style>
+<script>
+  // Apply the saved theme BEFORE first paint to avoid a flash of the wrong
+  // theme. Falls back to the OS preference when the user hasn't chosen one.
+  (function () {
+    try {
+      var t = localStorage.getItem('harvestr-theme');
+      if (!t) t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (_) { document.documentElement.setAttribute('data-theme', 'dark'); }
+  })();
+</script>
 </head>
 <body>
 <header>
   <div class="brand">
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      <defs>
-        <linearGradient id="logo-grad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#5cb8ff"/>
-          <stop offset=".6" stop-color="#2a6cb3"/>
-          <stop offset="1" stop-color="#a78bfa"/>
-        </linearGradient>
-      </defs>
-      <circle cx="32" cy="32" r="28" fill="#141821" stroke="url(#logo-grad)" stroke-width="2"/>
-      <!-- Arrow -->
-      <path d="M32 14 L32 40 M22 32 L32 42 L42 32"
-            stroke="url(#logo-grad)" stroke-width="3" fill="none"
-            stroke-linecap="round" stroke-linejoin="round"/>
-      <!-- Shelf -->
-      <path d="M18 48 L46 48" stroke="url(#logo-grad)" stroke-width="3" stroke-linecap="round"/>
-    </svg>
+    <span class="logo" aria-hidden="true">
+      <!-- Capture mark: a stream flowing down into a vault/tray -->
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3 L12 13"/>
+        <path d="M7.5 9.5 L12 14 L16.5 9.5"/>
+        <path d="M4 16 Q4 20 8 20 L16 20 Q20 20 20 16"/>
+      </svg>
+    </span>
     <div>
-      <h1>Harvestr</h1>
-      <div class="tagline">ONE NAME · EVERY VIDEO</div>
+      <h1>{{ brand }}</h1>
+      <div class="tagline">{{ tagline }}</div>
     </div>
   </div>
 
@@ -1746,12 +2056,18 @@ INDEX_HTML = r"""
     <span id="status-text">idle</span>
   </span>
 
-  <div style="flex:1"></div>
+  <div class="header-spacer" style="flex:1"></div>
+
+  <button class="theme-toggle" onclick="toggleTheme()"
+          data-tip="Toggle light / dark theme" aria-label="Toggle light or dark theme">
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+  </button>
 
   <button class="ghost" data-tip="Command palette (Ctrl+K)"
           onclick="openPalette()" aria-label="Open command palette">
     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-    <span style="opacity:.7; font-size:11px; padding:0 4px; border:1px solid var(--border-2); border-radius:3px;">⌘K</span>
+    <kbd class="kbd-chip">Ctrl K</kbd>
   </button>
 
   <div id="archive-controls" style="display:flex; gap:8px;">
@@ -1799,7 +2115,7 @@ INDEX_HTML = r"""
   <div class="modal-card" onclick="event.stopPropagation()">
     <div class="top">
       <div class="title" id="preview-title"></div>
-      <button class="xs" onclick="closePreview()">✕</button>
+      <button class="xs" onclick="closePreview()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <video id="preview-video" controls></video>
   </div>
@@ -1811,10 +2127,10 @@ INDEX_HTML = r"""
 
   <!-- Header stats strip -->
   <div class="stats">
-    <div class="stat-box"><div class="value" id="stat-perf">–</div><div class="label">Performers</div></div>
-    <div class="stat-box good"><div class="value" id="stat-hist">–</div><div class="label">Downloaded</div></div>
-    <div class="stat-box bad"><div class="value" id="stat-fail">–</div><div class="label">Permanently Failed</div></div>
-    <div class="stat-box warn"><div class="value" id="stat-disk">–</div><div class="label">Total Size</div></div>
+    <div class="stat-box"><div class="value" id="stat-perf">…</div><div class="label">Performers</div></div>
+    <div class="stat-box good"><div class="value" id="stat-hist">…</div><div class="label">Downloaded</div></div>
+    <div class="stat-box bad"><div class="value" id="stat-fail">…</div><div class="label">Permanently Failed</div></div>
+    <div class="stat-box warn"><div class="value" id="stat-disk">…</div><div class="label">Total Size</div></div>
   </div>
 
   <!-- Active downloads progress -->
@@ -1851,7 +2167,7 @@ INDEX_HTML = r"""
       </div>
       <div class="perf-list" id="perf-list"></div>
       <div class="flex" style="margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px;">
-        <button class="success" onclick="runSinglePerformer()">▶ Run selected</button>
+        <button class="success" onclick="runSinglePerformer()"><svg class="ic" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg> Run selected</button>
         <span class="muted">Click a performer to select</span>
       </div>
     </div>
@@ -1912,7 +2228,7 @@ INDEX_HTML = r"""
         </div>
         <div class="danger-row" style="margin-top: 8px;">
           <div class="muted" style="flex:1; font-size:12px;">
-            Reset <b>ALL</b> performers' history – next run will re-probe every site.
+            Reset <b>ALL</b> performers' history, next run will re-probe every site.
           </div>
           <button class="danger" onclick="resetHistoryAll()">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -1939,7 +2255,7 @@ INDEX_HTML = r"""
       <div class="flex mb">
         <button class="xs" onclick="setSitesAll(true)">Select all visible</button>
         <button class="xs" onclick="setSitesAll(false)">Clear visible</button>
-        <span class="muted" style="margin-left:auto;"><span style="color: var(--warn)">●</span> = needs cookies</span>
+        <span class="muted" style="margin-left:auto;"><svg width="8" height="8" viewBox="0 0 8 8" style="vertical-align:0" aria-hidden="true"><circle cx="4" cy="4" r="4" fill="var(--warn)"/></svg> = needs cookies</span>
       </div>
       <div class="site-list" id="sites-list"></div>
     </div>
@@ -1980,15 +2296,15 @@ INDEX_HTML = r"""
       <!-- Drive status bar -->
       <div id="disk-drive-bar" class="drive-bar">
         <div class="seg seg-archive" id="disk-seg-archive"
-             data-tip="Harvestr downloads"></div>
+             data-tip="{{ brand }} downloads"></div>
         <div class="seg seg-used" id="disk-seg-other"
              data-tip="Other files on this drive"></div>
         <div class="seg seg-free" id="disk-seg-free" data-tip="Free"></div>
       </div>
       <div class="drive-legend muted">
-        <span><span class="sw sw-archive"></span> <span id="disk-lbl-archive">–</span> Harvestr</span>
-        <span><span class="sw sw-used"></span> <span id="disk-lbl-other">–</span> Other</span>
-        <span><span class="sw sw-free"></span> <span id="disk-lbl-free">–</span> Free</span>
+        <span><span class="sw sw-archive"></span> <span id="disk-lbl-archive">…</span> {{ brand }}</span>
+        <span><span class="sw sw-used"></span> <span id="disk-lbl-other">…</span> Other</span>
+        <span><span class="sw sw-free"></span> <span id="disk-lbl-free">…</span> Free</span>
         <span style="margin-left:auto;" id="disk-lbl-warn"></span>
       </div>
 
@@ -2036,7 +2352,7 @@ INDEX_HTML = r"""
           <option value="perf">By performer</option>
         </select>
       </div>
-      <div style="max-height: 480px; overflow-y: auto;">
+      <div class="scroll-x" style="max-height: 480px; overflow-y: auto;">
         <table>
           <thead>
             <tr><th>Performer</th><th>Site</th><th>Title</th><th style="text-align:right;">Size</th><th>Date</th><th></th></tr>
@@ -2060,7 +2376,7 @@ INDEX_HTML = r"""
         </select>
         <input id="fail-filter" type="text" placeholder="Search by reason or ID..." oninput="renderFailed()" style="min-width:240px;"/>
       </div>
-      <div style="max-height: 320px; overflow-y: auto;">
+      <div class="scroll-x" style="max-height: 320px; overflow-y: auto;">
         <table>
           <thead>
             <tr><th>ID</th><th>Site</th><th>Reason</th><th>Attempts</th><th></th></tr>
@@ -2075,7 +2391,7 @@ INDEX_HTML = r"""
 
 <section id="page-live" class="page" role="tabpanel" aria-labelledby="tab-live" hidden>
   <!-- Shown while the Live manager restores the tracked fleet. At ~1450 models
-       that takes minutes, and it is NOT an error — the old UI showed the
+       that takes minutes, and it is NOT an error, the old UI showed the
        failure card below for the whole window. -->
   <div id="live-booting" class="card" style="display:none;">
     <h2>
@@ -2084,7 +2400,7 @@ INDEX_HTML = r"""
     </h2>
     <p class="muted" style="font-size:13px;">
       Restoring tracked models and reconnecting to each site. Recording starts
-      automatically as models come online — you can leave this page.
+      automatically as models come online, you can leave this page.
     </p>
     <p id="live-boot-elapsed" class="muted" style="font-size:12px;"></p>
   </div>
@@ -2096,7 +2412,7 @@ INDEX_HTML = r"""
     </h2>
     <p class="muted" style="font-size:13px;">
       The vendored Live backend (<code>live_backend/streamonitor/</code>) failed
-      to import. This is unusual – run
+      to import. This is unusual, run
       <code>python -c "from live_recording import available; print(available)"</code>
       to see the error, or check <code>downloads/universal.log</code>.
     </p>
@@ -2111,13 +2427,13 @@ INDEX_HTML = r"""
     </div>
     <!-- Live stats strip -->
     <div class="stats">
-      <div class="stat-box"><div class="value" id="live-stat-total">–</div><div class="label">Models tracked</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-running">–</div><div class="label">Polling</div></div>
-      <div class="stat-box good"><div class="value" id="live-stat-recording">–</div><div class="label">Recording now</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-speed">–</div><div class="label">Network ↓</div></div>
-      <div class="stat-box accent"><div class="value" id="live-stat-avgspeed">–</div><div class="label">Avg network</div></div>
-      <div class="stat-box warn"><div class="value" id="live-stat-size">–</div><div class="label">Recorded size</div></div>
-      <div class="stat-box" id="live-stat-disk-box"><div class="value" id="live-stat-disk">–</div><div class="label" id="live-stat-disk-label">Free on disk</div></div>
+      <div class="stat-box"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-running">…</div><div class="label">Polling</div></div>
+      <div class="stat-box good"><div class="value" id="live-stat-recording">…</div><div class="label">Recording now</div></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-speed">…</div><div class="label"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><path d="M12 3v14M6 11l6 6 6-6"/></svg> Network</div></div>
+      <div class="stat-box accent"><div class="value" id="live-stat-avgspeed">…</div><div class="label">Avg network</div></div>
+      <div class="stat-box warn"><div class="value" id="live-stat-size">…</div><div class="label">Recorded size</div></div>
+      <div class="stat-box" id="live-stat-disk-box"><div class="value" id="live-stat-disk">…</div><div class="label" id="live-stat-disk-label">Free on disk</div></div>
     </div>
 
     <!-- Monitor widgets: sparkline + VPN + per-site dots -->
@@ -2127,26 +2443,35 @@ INDEX_HTML = r"""
         <svg id="mon-sparkline" class="mon-spark" viewBox="0 0 300 46" preserveAspectRatio="none">
           <polyline id="mon-spark-line" fill="none" stroke="var(--accent)" stroke-width="1.6" points=""></polyline>
         </svg>
-        <div class="mon-sub" id="mon-continuity">–</div>
+        <div class="mon-sub" id="mon-continuity">…</div>
       </div>
       <div class="mon-card">
         <div class="mon-title">VPN exit</div>
-        <div id="mon-vpn" class="mon-vpn">–</div>
+        <div id="mon-vpn" class="mon-vpn">…</div>
       </div>
       <div class="mon-card">
-        <div class="mon-title">Sites <span class="muted" style="text-transform:none;letter-spacing:0">— click to record on/off</span></div>
-        <div id="mon-site-dots" class="mon-site-dots">–</div>
+        <div class="mon-title">Sites <span class="muted" style="text-transform:none;letter-spacing:0">(click to record on/off)</span></div>
+        <div id="mon-site-dots" class="mon-site-dots">…</div>
       </div>
     </div>
     <!-- Alerts feed + top recorders -->
     <div class="mon-row">
       <div class="mon-card mon-grow">
-        <div class="mon-title">Recent events</div>
-        <div id="mon-alerts" class="mon-list">–</div>
+        <div class="mon-title">
+          Recent events
+          <span id="alert-count" class="alert-count" hidden>0</span>
+          <div class="alert-tools" style="margin-left:auto;">
+            <button class="alert-seg active" data-alert-filter="all" onclick="setAlertFilter('all')">All</button>
+            <button class="alert-seg" data-alert-filter="WARNING" onclick="setAlertFilter('WARNING')">Warnings</button>
+            <button class="alert-seg" data-alert-filter="ERROR" onclick="setAlertFilter('ERROR')">Errors</button>
+            <button class="alert-clear" onclick="clearAlerts()" data-tip="Dismiss all current events">Clear</button>
+          </div>
+        </div>
+        <div id="mon-alerts" class="mon-list">…</div>
       </div>
       <div class="mon-card mon-grow">
         <div class="mon-title">Top recorders (live)</div>
-        <div id="mon-top" class="mon-list">–</div>
+        <div id="mon-top" class="mon-list">…</div>
       </div>
     </div>
 
@@ -2173,7 +2498,7 @@ INDEX_HTML = r"""
                aria-label="Model username to add"
                onkeydown="if(event.key==='Enter'){liveAdd()}"/>
         <select id="live-new-site" aria-label="Cam site">
-          <option value="">– Site –</option>
+          <option value="">Site</option>
         </select>
         <button class="primary" id="live-add-btn" onclick="liveAdd()"
                 data-tip="Auto-resolves the room ID from username">
@@ -2187,6 +2512,36 @@ INDEX_HTML = r"""
         </button>
       </div>
       <p class="muted" style="margin-top: 8px; font-size: 12px;" id="live-site-hint"></p>
+    </div>
+
+    <!-- Add-from-browser bookmarklet -->
+    <div class="card bkm-card" id="bkm-card">
+      <h2>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        Add from your browser
+        <span class="muted" style="margin-left:auto; font-weight:normal; text-transform:none; letter-spacing:0;">one click, no extension</span>
+      </h2>
+      <p class="muted" style="font-size:12.5px; margin:0 0 14px;">
+        Drag the button to your bookmarks bar. Then, on any model's page
+        (StripChat, Chaturbate, and more), click it to track them here instantly.
+      </p>
+      <div class="bkm-grab">
+        <a id="bkm-link" class="bkm-btn" href="#" draggable="true"
+           onclick="return bkmClicked(event);"
+           data-tip="Drag me to your bookmarks bar">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          Track on {{ brand }}
+        </a>
+        <span class="bkm-arrow"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg> drag me up to your bookmarks bar</span>
+      </div>
+      <div class="flex" style="margin-top:14px; gap:8px; flex-wrap:wrap;">
+        <button class="xs" onclick="bkmCopy()" data-tip="Copy the bookmarklet code to paste into a new bookmark">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          Copy code
+        </button>
+        <button class="xs ghost" onclick="bkmHelp()">How does this work?</button>
+        <span class="muted" style="margin-left:auto; font-size:11.5px;" id="bkm-sites"></span>
+      </div>
     </div>
 
     <!-- Filters -->
@@ -2229,7 +2584,7 @@ INDEX_HTML = r"""
         </div>
         <div class="repair-progress-bar"><div class="fill" id="repair-bar-fill"></div></div>
         <div class="repair-banner-body">
-          <div class="repair-current" id="repair-current">–</div>
+          <div class="repair-current" id="repair-current">…</div>
           <div class="repair-counts" id="repair-counts"></div>
         </div>
       </div>
@@ -2250,7 +2605,7 @@ INDEX_HTML = r"""
            onkeydown="paletteKey(event)"/>
     <div id="palette-list" role="listbox"></div>
     <div class="palette-footer muted">
-      <span>↑↓ navigate</span> · <span>↵ run</span> · <span>Esc close</span>
+      <span class="pf"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6M18 13l-6 6-6-6" opacity=".9"/></svg> navigate</span><span class="pf"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 10l-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg> run</span><span class="pf"><kbd class="kbd-chip">Esc</kbd> close</span>
     </div>
   </div>
 </div>
@@ -2293,7 +2648,7 @@ INDEX_HTML = r"""
           Applied to new recordings on the next poll cycle. No restart needed.
         </p>
       </div>
-      <button class="xs ghost" onclick="closeLiveSettings()" aria-label="Close">✕</button>
+      <button class="xs ghost" onclick="closeLiveSettings()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <div class="livesettings-body">
@@ -2342,7 +2697,7 @@ INDEX_HTML = r"""
       <div class="ls-section">
         <div class="ls-section-title">Reliability</div>
         <div class="ls-row">
-          <label for="cfg-live-max-errors" data-tip="Max consecutive errors before auto-pausing. Reset on success.">Max errors → pause</label>
+          <label for="cfg-live-max-errors" data-tip="Max consecutive errors before auto-pausing. Reset on success.">Max errors, then pause</label>
           <input id="cfg-live-max-errors" type="number" min="1" step="1" placeholder="10"/>
         </div>
         <div class="ls-row switch-row">
@@ -2378,11 +2733,11 @@ INDEX_HTML = r"""
       <div>
         <h3 id="netsettings-title">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          Network · Proxy &amp; VPN
+          Network, Proxy &amp; VPN
         </h3>
-        <p class="muted">Pin high-volume sites to a residential proxy, and/or auto-rotate Mullvad on rate-limit. Saved locally only — never pushed.</p>
+        <p class="muted">Pin high-volume sites to a residential proxy, and/or auto-rotate Mullvad on rate-limit. Saved locally only, never pushed.</p>
       </div>
-      <button class="xs ghost" onclick="closeNetSettings()" aria-label="Close">✕</button>
+      <button class="xs ghost" onclick="closeNetSettings()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <div class="livesettings-body">
@@ -2404,11 +2759,11 @@ INDEX_HTML = r"""
           <input id="net-vpn-locations" type="text" placeholder="nl, se, de, gb, ch, us"/>
         </div>
         <div class="ls-row">
-          <label for="net-vpn-restart-thr">Tier 1 — restart bots after N rate-limits</label>
+          <label for="net-vpn-restart-thr">Tier 1, restart bots after N rate-limits</label>
           <input id="net-vpn-restart-thr" type="number" min="1" placeholder="10"/>
         </div>
         <div class="ls-row">
-          <label for="net-vpn-rotate-thr">Tier 2 — rotate VPN after N rate-limits</label>
+          <label for="net-vpn-rotate-thr">Tier 2, rotate VPN after N rate-limits</label>
           <input id="net-vpn-rotate-thr" type="number" min="1" placeholder="25"/>
         </div>
         <div class="ls-row">
@@ -2444,7 +2799,7 @@ INDEX_HTML = r"""
         <h3 id="bulkadd-title">Bulk add</h3>
         <p class="muted" id="bulkadd-sub">Paste one username per line, or upload a JSON config.</p>
       </div>
-      <button class="xs ghost" onclick="closeBulkAdd()" aria-label="Close">✕</button>
+      <button class="xs ghost" onclick="closeBulkAdd()" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <textarea id="bulkadd-text" rows="10"
               placeholder="alice_example&#10;bob_example&#10;# lines starting with # are comments"
@@ -2465,6 +2820,10 @@ INDEX_HTML = r"""
 
 <script>
 // ── State ────────────────────────────────────────────────────────────────
+const BRAND = "{{ brand }}";        // product name (single source of truth, server-injected)
+// Small inline icons reused in generated markup.
+const CHK_SVG = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><polyline points="20 6 9 17 4 12"/></svg>';
+const X_SVG   = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" style="vertical-align:-1px"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 let _config = {};
 let _sites = [];                    // [{name, category, backend, needs_auth, auth_info, notes}, ...]
 let _history = {};
@@ -2516,6 +2875,94 @@ const ICONS = {
   x:       '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>',
 };
 // size: px. Inline-block so it sits on the text baseline inside buttons.
+// ── Theme ──────────────────────────────────────────────────────────────
+function setTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  try { localStorage.setItem('harvestr-theme', t); } catch (_) {}
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  const next = cur === 'light' ? 'dark' : 'light';
+  setTheme(next);
+  try { toast(next === 'light' ? 'Light theme' : 'Dark theme', 'info'); } catch (_) {}
+}
+
+// ── Add-from-browser bookmarklet ───────────────────────────────────────
+// Sites whose model pages the bookmarklet can read a username from. Keyed by
+// a hostname substring → the exact site name the backend expects.
+const BKM_SITES = [
+  ['stripchat.com', 'StripChat'], ['chaturbate.com', 'Chaturbate'],
+  ['bongacams.', 'BongaCams'], ['cam4.com', 'Cam4'], ['camsoda.com', 'CamSoda'],
+  ['myfreecams.com', 'MyFreeCams'], ['cams.com', 'CamsCom'],
+  ['amateur.tv', 'AmateurTV'], ['cherry.tv', 'CherryTV'],
+  ['flirt4free.com', 'Flirt4Free'], ['streamate.com', 'StreaMate'],
+  ['manyvids.com', 'ManyVids'], ['dreamcam.com', 'DreamCam'],
+  ['xlovecam.com', 'XLoveCam'], ['fansly.com', 'FanslyLive'], ['tango.me', 'Tango'],
+];
+
+// The actual code that runs on the cam site. It is stringified + URL-encoded
+// into a `javascript:` URL, with the dashboard's own origin baked in so it
+// always points back here (works on :7860 prod or :7870 test alike).
+function _bkmSource(origin) {
+  const map = JSON.stringify(BKM_SITES);
+  // Path segments that are clearly navigation, not a username.
+  const skip = JSON.stringify(['cam', 'models', 'model', 'girls', 'guys', 'couples',
+    'trans', 'tag', 'tags', 'categories', 'category', 'profile', 'rooms', 'room',
+    'user', 'users', 'search', 'login', 'signup', 'about', 'live', 'watch', 'c', 'v']);
+  return "(function(){try{" +
+    "var H=" + JSON.stringify(origin) + ",B=" + JSON.stringify(BRAND) + ";" +
+    "var M=" + map + ",S=" + skip + ";" +
+    "var host=location.hostname.replace(/^www\\./,'').toLowerCase();" +
+    "var site='';for(var i=0;i<M.length;i++){if(host.indexOf(M[i][0])>=0){site=M[i][1];break;}}" +
+    "if(!site){alert(B+': '+host+' is not supported yet. Add the model from the dashboard instead.');return;}" +
+    "var segs=location.pathname.split('/').filter(Boolean),user='';" +
+    "for(var j=0;j<segs.length;j++){var s=decodeURIComponent(segs[j]);" +
+    "if(S.indexOf(s.toLowerCase())<0&&/^[A-Za-z0-9_.-]{2,40}$/.test(s)){user=s;break;}}" +
+    "if(!user&&location.hash){var h=location.hash.replace(/^#\\/?/,'');if(/^[A-Za-z0-9_.-]{2,40}$/.test(h))user=h;}" +
+    "if(!user){user=prompt(B+': enter the '+site+' username to track:','');}" +
+    "if(!user)return;user=user.trim();" +
+    "window.open(H+'/add?site='+encodeURIComponent(site)+'&u='+encodeURIComponent(user),'_blank');" +
+    "}catch(e){alert(B+' bookmarklet error: '+e);}})();";
+}
+function _bkmUrl() { return 'javascript:' + encodeURIComponent(_bkmSource(location.origin)) + 'void 0'; }
+
+function buildBookmarklet() {
+  try {
+    const link = document.getElementById('bkm-link');
+    if (link) link.setAttribute('href', _bkmUrl());
+    const sites = document.getElementById('bkm-sites');
+    if (sites) sites.textContent = BKM_SITES.length + ' sites supported';
+  } catch (_) {}
+}
+function bkmClicked(ev) {
+  // Clicking it here would run the bookmarklet in the DASHBOARD page (wrong
+  // origin, no model). Intercept and tell the user to drag it instead.
+  ev.preventDefault();
+  toast('Drag this button up to your bookmarks bar, then click it on a model’s page.', 'info');
+  return false;
+}
+async function bkmCopy() {
+  try {
+    await navigator.clipboard.writeText(_bkmUrl());
+    toast('Bookmarklet code copied. Make a new bookmark and paste it as the URL.', 'success');
+  } catch (_) {
+    // Clipboard API can be blocked on insecure origins; fall back to a prompt.
+    promptDialog('Copy this, then create a bookmark and paste it as the URL:',
+      { title: 'Bookmarklet code', defaultValue: _bkmUrl(), confirmLabel: 'Done' });
+  }
+}
+function bkmHelp() {
+  confirmDialog(
+    'This is a <b>bookmarklet</b>, a bookmark that runs a tiny script.<br><br>' +
+    '1. Drag the <b>Track on ' + BRAND + '</b> button to your browser’s bookmarks bar ' +
+    '(or use <b>Copy code</b> and paste it as a new bookmark’s URL).<br>' +
+    '2. Browse to any supported model’s page, e.g. <code>stripchat.com/somebody</code>.<br>' +
+    '3. Click the bookmark. ' + BRAND + ' grabs the username and starts tracking them.<br><br>' +
+    'No extension, no sign-in. The add happens on this dashboard’s own origin, so it ' +
+    'works even though the model’s site is a different domain.',
+    { title: 'Add from your browser', tone: 'info', confirmLabel: 'Got it', hideCancel: true });
+}
+
 function ico(name, size = 14, extra = '') {
   const body = ICONS[name];
   if (!body) return '';
@@ -2528,13 +2975,13 @@ function escapeHtml(s) {
   return (s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function bytesHuman(n) {
-  if (!n && n !== 0) return '–';
+  if (!n && n !== 0) return '…';
   const u = ['B','KB','MB','GB','TB']; let i=0; let x=n;
   while (x >= 1024 && i < u.length-1) { x /= 1024; i++; }
   return (i === 0 ? x : x.toFixed(x < 10 ? 2 : 1)) + ' ' + u[i];
 }
 function secsHuman(n) {
-  if (!n || n < 0) return '–';
+  if (!n || n < 0) return '…';
   if (n < 60) return n + 's';
   if (n < 3600) return Math.floor(n/60) + 'm ' + (n%60).toString().padStart(2,'0') + 's';
   const h = Math.floor(n/3600); const m = Math.floor((n%3600)/60);
@@ -2547,7 +2994,7 @@ async function api(path, opts={}) {
 }
 
 // 2026-05-09: defensive POST helper for handlers that just need
-// "did the server accept this" – not the parsed JSON body. Some browser
+// "did the server accept this", not the parsed JSON body. Some browser
 // extensions (cookie-extractor, password managers) inject content
 // scripts that wrap fetch and break r.json() mid-promise, throwing
 // "Cannot read properties of undefined (reading 'useCache')". With the
@@ -2582,7 +3029,7 @@ async function refreshStatus() {
 
     // Build a compact activity label.
     //
-    // Deliberately does NOT repeat the recording count — that number already
+    // Deliberately does NOT repeat the recording count, that number already
     // sits in the "Live" tab badge a few pixels away, and showing "58" twice
     // in one header reads as a bug. This pill answers "what is it doing and
     // how fast", the badge answers "how many". Different questions.
@@ -2605,7 +3052,7 @@ async function refreshStatus() {
 
     if (s.any_busy) {
       dot.className = 'status-dot running';
-      txt.innerHTML = bits.length ? bits.join(' · ') : 'running...';
+      txt.innerHTML = bits.length ? bits.join(', ') : 'running...';
     } else {
       dot.className = 'status-dot';
       txt.textContent = 'idle';
@@ -2627,7 +3074,7 @@ async function refreshStatus() {
         : 'Start all';
     }
     startBtn.setAttribute('data-tip', archiveBusy
-      ? `Downloading${s.current_performer ? ' ' + s.current_performer : ''} — use Stop to cancel`
+      ? `Downloading${s.current_performer ? ' ' + s.current_performer : ''}, use Stop to cancel`
       : 'Run every performer in config');
 
     // Live log
@@ -2667,7 +3114,7 @@ async function refreshProgress() {
     else if ((sess.ok||0) > 0 || (sess.fail||0) > 0) bits.push(`${sess.ok||0} ok`);
     if (sess.fail) bits.push(`<span style="color:var(--bad)">${sess.fail} failed</span>`);
     if (sess.skip) bits.push(`<span style="color:var(--warn)">${sess.skip} skipped</span>`);
-    sessEl.innerHTML = bits.join(' · ');
+    sessEl.innerHTML = bits.join(', ');
 
     // Phase / activity summary
     const phase = sess.phase || '';
@@ -2679,7 +3126,7 @@ async function refreshProgress() {
       phaseHtml = `<div class="phase-panel">
         <div class="phase-line">
           <span class="phase-label">${phaseIcon} ${escapeHtml(sess.phase_label || 'Probing sites...')}</span>
-          <span class="phase-meta">${sess.probe_done||0} / ${sess.probe_total} probes · ${pct}%${sess.current_site ? ' · latest <code>'+escapeHtml(sess.current_site)+'</code>' : ''}</span>
+          <span class="phase-meta">${sess.probe_done||0} / ${sess.probe_total} probes, ${pct}%${sess.current_site ? ', latest <code>'+escapeHtml(sess.current_site)+'</code>' : ''}</span>
         </div>
         <div class="progress-bar"><div class="fill" style="width:${pct}%"></div></div>
       </div>`;
@@ -2696,7 +3143,7 @@ async function refreshProgress() {
       phaseHtml = `<div class="phase-panel">
         <div class="phase-line">
           <span class="phase-label">${phaseIcon} ${escapeHtml(sess.phase_label || 'Downloading...')}</span>
-          <span class="phase-meta">${done} / ${sess.total_queued} videos · ${pct}%</span>
+          <span class="phase-meta">${done} / ${sess.total_queued} videos, ${pct}%</span>
         </div>
         <div class="progress-bar"><div class="fill" style="width:${pct}%"></div></div>
       </div>`;
@@ -2714,9 +3161,9 @@ async function refreshProgress() {
           .map(h => {
             const url = h.url || '';
             const tip = url
-              ? `Open ${escapeHtml(h.site)} page for '${escapeHtml(sess.performer || '')}' in new tab – verify it's the right ${h.count} videos`
+              ? `Open ${escapeHtml(h.site)} page for '${escapeHtml(sess.performer || '')}' in new tab, verify it's the right ${h.count} videos`
               : '';
-            const inner = `${escapeHtml(h.site)} · ${h.count}`;
+            const inner = `${escapeHtml(h.site)}, ${h.count}`;
             if (url) {
               return `<a class="pill hit-pill hit-pill-link" href="${escapeHtml(url)}"
                          target="_blank" rel="noopener noreferrer"
@@ -2739,8 +3186,8 @@ async function refreshProgress() {
         const pct = Math.min(100, Math.max(0, a.percent || 0));
         const done = bytesHuman(a.bytes_done || 0);
         const total = a.bytes_total ? bytesHuman(a.bytes_total) : '?';
-        const speed = a.speed_bps ? bytesHuman(a.speed_bps) + '/s' : '–';
-        const eta = a.eta_seconds ? secsHuman(a.eta_seconds) : '–';
+        const speed = a.speed_bps ? bytesHuman(a.speed_bps) + '/s' : '…';
+        const eta = a.eta_seconds ? secsHuman(a.eta_seconds) : '…';
         const slot = (a.slot !== undefined && a.slot !== null) ? a.slot : -1;
         const cancelling = (p.cancelled_slots || []).includes(slot);
         const btnTitle = cancelling ? 'Cancelling…' : 'Skip this download';
@@ -2751,13 +3198,13 @@ async function refreshProgress() {
         const titleEl = vurl
           ? `<a class="title clickable" href="${escapeHtml(vurl)}" target="_blank"
                 rel="noopener noreferrer" title="${titleFull}"
-                data-tip="Open on ${escapeHtml(a.site || '')} in new tab – verify this is ${escapeHtml(sess.performer || 'the right performer')}">${titleText}</a>`
+                data-tip="Open on ${escapeHtml(a.site || '')} in new tab, verify this is ${escapeHtml(sess.performer || 'the right performer')}">${titleText}</a>`
           : `<span class="title" title="${titleFull}">${titleText}</span>`;
         return `<div class="dl-active${cancelling ? ' cancelling' : ''}" data-slot="${slot}">
           <div class="top">
             <span class="pill ${a.backend === 'yt-dlp' ? 'ytdlp' : 'custom'}">${escapeHtml(a.site || '?')}</span>
             ${titleEl}
-            <span class="meta">${done} / ${total} · ${speed} · ETA ${eta} · ${pct.toFixed(1)}%</span>
+            <span class="meta">${done} / ${total}, ${speed}, ETA ${eta}, ${pct.toFixed(1)}%</span>
             <button class="dl-cancel" title="${btnTitle}" aria-label="${btnTitle}"
                     ${slot < 0 || cancelling ? 'disabled' : ''}
                     onclick="cancelSlot(${slot}, event)">
@@ -2772,9 +3219,9 @@ async function refreshProgress() {
         </div>`;
       }).join('');
     } else if (phase === 'downloading') {
-      activeHtml = '<div class="dl-empty">Queue ready – waiting for next slot…</div>';
+      activeHtml = '<div class="dl-empty">Queue ready, waiting for next slot…</div>';
     } else if (!phase || phase === 'idle') {
-      activeHtml = '<div class="dl-empty">Session starting – initializing scrapers…</div>';
+      activeHtml = '<div class="dl-empty">Session starting, initializing scrapers…</div>';
     }
 
     listEl.innerHTML = phaseHtml + hitsHtml + activeHtml;
@@ -2795,7 +3242,7 @@ async function cancelSlot(slot, ev) {
   );
   if (!ok) return;
 
-  // Optimistic UI – grey out the row immediately
+  // Optimistic UI, grey out the row immediately
   if (row) {
     row.classList.add('cancelling');
     const btn = row.querySelector('.dl-cancel');
@@ -2904,7 +3351,7 @@ async function saveLiveSettings() {
   // managers) inject content scripts that wrap fetch and throw
   // `useCache` / "receiving end does not exist" errors mid-promise.
   // The api() helper's `r.json()` call gets caught by that and the
-  // success branch never runs – so the modal stays open and no toast
+  // success branch never runs, so the modal stays open and no toast
   // appears even though the POST itself succeeded server-side.
   // Detect success via HTTP status alone, then run each UI update in
   // its own try/catch so an extension-induced sync throw can't take
@@ -2948,8 +3395,8 @@ async function openNetSettings() {
   const cs = document.getElementById('net-vpn-clistatus');
   if (cs) {
     cs.textContent = data.vpn_configured
-      ? ('✓ Mullvad detected · ' + (data.vpn_status || 'ready'))
-      : 'Mullvad CLI not detected or no locations set — rotation is off (no-op). See VPN_SETUP.md.';
+      ? ('Mullvad detected, ' + (data.vpn_status || 'ready'))
+      : 'Mullvad CLI not detected or no locations set, rotation is off (no-op). See VPN_SETUP.md.';
   }
   document.getElementById('netsettings-modal').classList.add('show');
 }
@@ -2985,7 +3432,7 @@ function addProxyRow(slug, url) {
   row.innerHTML =
     '<select class="net-proxy-site" style="flex:0 0 160px;">' + opts + '</select>'
     + '<input class="net-proxy-url" type="text" placeholder="http://user:pass@host:port" value="' + escapeHtml(url || '') + '" style="flex:1;"/>'
-    + '<button class="ghost xs" onclick="this.parentNode.remove()" aria-label="Remove proxy" title="Remove">✕</button>';
+    + '<button class="ghost xs" onclick="this.parentNode.remove()" aria-label="Remove proxy" title="Remove"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
   wrap.appendChild(row);
 }
 function _netCollect() {
@@ -3021,7 +3468,7 @@ async function saveNetSettings() {
     if (!r.ok) err = 'HTTP ' + r.status + ' ' + r.statusText;
   } catch (e) { err = (e && e.message) || String(e); }
   if (ok) {
-    try { toast('Network settings saved · VPN applied live, proxy on next (re)start', 'success'); } catch(_){}
+    try { toast('Network settings saved, VPN applied live, proxy on next (re)start', 'success'); } catch(_){}
     try { closeNetSettings(); } catch(_){}
   } else {
     try { toast('Error: ' + err, 'error'); } catch(_){}
@@ -3030,7 +3477,7 @@ async function saveNetSettings() {
 function resetNetSettings() {
   const d = _netDefaults || {vpn:{}, site_proxies:{}};
   _netFill(d.site_proxies || {}, d.vpn || {});
-  try { toast('Reset to defaults — click Save to apply', 'info'); } catch(_){}
+  try { toast('Reset to defaults, click Save to apply', 'info'); } catch(_){}
 }
 async function rotateNow() {
   let proceed = true;
@@ -3043,7 +3490,7 @@ async function rotateNow() {
     try { resp = await r.json(); } catch(_){}
     if (!r.ok) err = (resp && resp.error) || ('HTTP ' + r.status);
   } catch (e) { err = (e && e.message) || String(e); }
-  if (ok) { try { toast('Rotating Mullvad exit… (~10–30s, recordings ride through)', 'info'); } catch(_){} }
+  if (ok) { try { toast('Rotating Mullvad exit… (~10 to 30s, recordings ride through)', 'info'); } catch(_){} }
   else    { try { toast('Rotate failed: ' + err, 'error'); } catch(_){} }
 }
 
@@ -3054,7 +3501,7 @@ async function resetHistoryOne() {
   if (!name) { toast('Pick a performer first', 'error'); return; }
   const ok = await confirmDialog(
     `Clear download + failure history for <b>${escapeHtml(name)}</b>?<br><br>` +
-    `Files on disk stay, but Harvestr will treat every video as "never seen" – ` +
+    `Files on disk stay, but ` + BRAND + ` will treat every video as "never seen", ` +
     `next run will re-probe every site and re-download anything new. ` +
     `Useful if you deleted files from disk or you're testing scraper changes.`,
     {title: 'Reset history for one performer', tone: 'warn',
@@ -3117,12 +3564,12 @@ function renderPerformers() {
       return `<div class="perf-row ${isSel ? 'selected' : ''}" onclick="togglePerf('${escapeHtml(p)}')">
         <span class="name">${escapeHtml(p)}</span>
         <span class="count">${hist_count} videos</span>
-        <button class="xs" onclick="runSingleByName('${escapeHtml(p)}'); event.stopPropagation()" data-tip="Run just this one">▶</button>
+        <button class="xs" onclick="runSingleByName('${escapeHtml(p)}'); event.stopPropagation()" data-tip="Run just this one" aria-label="Run"><svg class="ic" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg></button>
         <button class="xs" onclick="resetHistoryFor('${escapeHtml(p)}'); event.stopPropagation()"
                 data-tip="Reset history so next run re-downloads everything" aria-label="Reset history">
           <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
         </button>
-        <button class="xs danger" onclick="removePerformer('${escapeHtml(p)}'); event.stopPropagation()">✕</button>
+        <button class="xs danger" onclick="removePerformer('${escapeHtml(p)}'); event.stopPropagation()" aria-label="Remove"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>`;
     }).join('');
   }
@@ -3182,7 +3629,7 @@ function renderSites() {
   const isEmpty = enabled.size === 0;
   const visible = _visibleSites();
   document.getElementById('sites-count').textContent =
-    visible.length + ' sites · ' + (isEmpty ? 'all enabled' : `${enabled.size} selected`);
+    visible.length + ' sites, ' + (isEmpty ? 'all enabled' : `${enabled.size} selected`);
   if (!visible.length) {
     el.innerHTML = '<div class="muted" style="padding:20px; text-align:center;">No sites in this category.</div>';
     return;
@@ -3283,7 +3730,7 @@ function renderAuth() {
   const sites = _auth.sites || {};
   const total = Object.keys(sites).length;
   const ok = Object.values(sites).filter(s => s.status === 'ok').length;
-  summary.textContent = `${ok} of ${total} auth sites configured · cookies: ${_auth.cookies_file_exists ? 'loaded' : 'none'}`;
+  summary.textContent = `${ok} of ${total} auth sites configured, cookies: ${_auth.cookies_file_exists ? 'loaded' : 'none'}`;
 
   // Ordered list of site keys with their info
   const siteMeta = {
@@ -3295,7 +3742,7 @@ function renderAuth() {
   <li>Sign up at <a href="https://recu.me/account/signup" target="_blank" rel="noopener noreferrer">recu.me/account/signup</a> (free, email only).</li>
   <li><b>For unlimited access</b>, buy a premium plan at <a href="https://recu.me/account/subscribe" target="_blank" rel="noopener noreferrer">recu.me/account/subscribe</a> ($10-$20/month).</li>
   <li>Log into recu.me in Chrome/Firefox.</li>
-  <li>Install the "Get cookies.txt LOCALLY" extension, click it → Export.</li>
+  <li>Install the "Get cookies.txt LOCALLY" extension, click it, then Export.</li>
   <li>Save the file somewhere (e.g. <code>C:\\Users\\&lt;you&gt;\\harvestr\\cookies.txt</code>).</li>
   <li>In Settings above, paste the path into <b>Cookies file</b>, then save.</li>
 </ol>
@@ -3334,14 +3781,14 @@ function renderAuth() {
 </ol>
 <p class="muted"><code>cf_clearance</code> is tied to the browser's user agent and IP and expires; re-export when pages stop loading.</p>`},
     camsmut:       {label:'camsmut.com',
-                    why:'Video pages return 404 without a logged-in session. Free account works (no premium tier needed). Harvestr logs in automatically for you when you supply username + password in Settings above.',
+                    why:'Video pages return 404 without a logged-in session. Free account works (no premium tier needed). '+BRAND+' logs in automatically for you when you supply username + password in Settings above.',
                     signup:'https://camsmut.com/register',
                     howto:`<ol>
   <li>Create a free account at <a href="https://camsmut.com/register" target="_blank" rel="noopener noreferrer">camsmut.com/register</a>.</li>
-  <li>Come back here → <b>Settings</b> (above) → fill <b>CamSmut user</b> and <b>CamSmut password</b>.</li>
-  <li>Click <b>Save settings</b>. Harvestr will auto-login on the next scrape.</li>
+  <li>Come back here, open <b>Settings</b> (above), then fill <b>CamSmut user</b> and <b>CamSmut password</b>.</li>
+  <li>Click <b>Save settings</b>. ${BRAND} will auto-login on the next scrape.</li>
 </ol>
-<p class="muted">No cookies.txt required – credentials are stored in <code>config.json</code>. Delete them anytime by clearing those fields and saving.</p>`},
+<p class="muted">No cookies.txt required, credentials are stored in <code>config.json</code>. Delete them anytime by clearing those fields and saving.</p>`},
   };
 
   // Build cards in our preferred order
@@ -3363,8 +3810,8 @@ function renderAuth() {
         <b>Required:</b>
         ${(rep.cookies_required||[]).map(c => {
           const found = (rep.cookies_found||[]).map(x => x.toLowerCase()).includes(c.toLowerCase());
-          return `<code style="color:${found?'var(--good)':'var(--bad)'}">${escapeHtml(c)}${found?' ✓':' ✗'}</code>`;
-        }).join(' · ')}
+          return `<code style="color:${found?'var(--good)':'var(--bad)'}">${escapeHtml(c)} ${found?CHK_SVG:X_SVG}</code>`;
+        }).join(', ')}
       </div>
       ${meta.howto ? `<details>
         <summary>Show cookie-export instructions</summary>
@@ -3381,7 +3828,7 @@ async function loadHistory() {
   _populateHistSites();
   renderHistory();
   renderFailed();
-  // Performer counts depend on history – re-render so each row shows
+  // Performer counts depend on history, re-render so each row shows
   // its real video count instead of 0.
   renderPerformers();
 }
@@ -3432,7 +3879,7 @@ function renderHistory() {
 
   if (!rows.length) {
     tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">
-      No downloads yet – start one above.</td></tr>`;
+      No downloads yet, start one above.</td></tr>`;
     return;
   }
   tbody.innerHTML = rows.slice(0, 500).map(r => `
@@ -3443,7 +3890,7 @@ function renderHistory() {
       <td style="text-align:right;" class="mono">${bytesHuman(r.filesize||0)}</td>
       <td class="mono">${escapeHtml((r.date||'').slice(0,16).replace('T',' '))}</td>
       <td>
-        <button class="xs" onclick="playVideo(${JSON.stringify(r.output || '').replace(/"/g, '&quot;')}, ${JSON.stringify(r.title || '').replace(/"/g, '&quot;')})" data-tip="Play in-browser">▶</button>
+        <button class="xs" onclick="playVideo(${JSON.stringify(r.output || '').replace(/"/g, '&quot;')}, ${JSON.stringify(r.title || '').replace(/"/g, '&quot;')})" data-tip="Play in-browser" aria-label="Play"><svg class="ic" viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg></button>
       </td>
     </tr>
   `).join('');
@@ -3548,7 +3995,7 @@ async function enableTor() {
     if (r.proxy) {
       document.getElementById('cfg-proxy').value = r.proxy;
       _config.download_proxy = r.proxy;
-      toast('Tor running → ' + r.proxy, 'success');
+      toast('Tor running: ' + r.proxy, 'success');
       loadConfig();
     } else {
       toast('Tor start failed: ' + (r.error || 'unknown'), 'error');
@@ -3626,7 +4073,7 @@ async function liveLoadSites() {
       const opt = sel.options[sel.selectedIndex];
       const needsRoomId = opt && opt.dataset.needsRoomId === '1';
       document.getElementById('live-site-hint').textContent = needsRoomId
-        ? "We'll auto-resolve the room ID from the username – no extra input needed."
+        ? "We'll auto-resolve the room ID from the username, no extra input needed."
         : '';
     };
   } catch(e) {
@@ -3635,7 +4082,7 @@ async function liveLoadSites() {
 }
 
 async function liveRefresh() {
-  // 2026-05-10: bypass api() helper which calls r.json() – browser
+  // 2026-05-10: bypass api() helper which calls r.json(), browser
   // extensions (cookie-extractors, password managers) wrap fetch and
   // sometimes throw mid-parse on the larger Live response (660 KB).
   // When that happens the catch returns early, so renderLiveModels()
@@ -3649,14 +4096,14 @@ async function liveRefresh() {
     try {
       data = await r.json();
     } catch (parseErr) {
-      // Extension-induced parse failure – try the raw text path
+      // Extension-induced parse failure, try the raw text path
       try {
         const txt = await r.text();
         data = JSON.parse(txt);
       } catch (rawErr) {
         console.error('liveRefresh: both r.json() and JSON.parse(r.text()) failed',
                       parseErr, rawErr);
-        // Don't return – keep the previous _liveSnapshot so the UI
+        // Don't return, keep the previous _liveSnapshot so the UI
         // doesn't blank out on a single transient extension hiccup.
         renderLiveModels();
         return;
@@ -3713,7 +4160,7 @@ function _liveApplyStats(s) {
     const box = document.getElementById('live-stat-disk-box');
     const val = document.getElementById('live-stat-disk');
     const free = s.disk_free_bytes, usedPct = s.disk_used_pct;
-    if (val) val.textContent = (free != null) ? bytesHuman(free) : '–';
+    if (val) val.textContent = (free != null) ? bytesHuman(free) : '…';
     if (box) {
       box.classList.remove('good', 'warn', 'bad');
       const lowGb = (free != null) && free < 10 * 1024 * 1024 * 1024;
@@ -3741,18 +4188,18 @@ function _liveApplyStats(s) {
       const map = { healthy: ['green', 'System healthy'], degraded: ['amber', 'Degraded'], problem: ['red', 'Problem'] };
       const m = map[h.level] || map.healthy;
       pill.className = 'health-pill ' + m[0];
-      txt.textContent = (h.reasons && h.reasons.length) ? (m[1] + ' — ' + h.reasons.join('; ')) : m[1];
+      txt.textContent = (h.reasons && h.reasons.length) ? (m[1] + ', ' + h.reasons.join('; ')) : m[1];
     }
     const up = document.getElementById('live-uptime');
-    if (up && s.uptime_s != null) up.textContent = '· up ' + durHuman(s.uptime_s);
+    if (up && s.uptime_s != null) up.textContent = 'up ' + durHuman(s.uptime_s);
   } catch (_) {}
   // Disk-fill ETA -> disk box tooltip + label hint
   try {
     const box = document.getElementById('live-stat-disk-box');
     const lbl = document.getElementById('live-stat-disk-label');
     const eta = s.disk_full_eta_s;
-    if (box) box.setAttribute('data-tip', (eta != null) ? ('~' + durHuman(eta) + ' until full at current net write rate') : 'Not filling — merger/cleanup keeping pace');
-    if (lbl) lbl.textContent = (eta != null && eta < 24 * 3600) ? ('Free · full in ~' + durHuman(eta)) : 'Free on disk';
+    if (box) box.setAttribute('data-tip', (eta != null) ? ('~' + durHuman(eta) + ' until full at current net write rate') : 'Not filling, merger/cleanup keeping pace');
+    if (lbl) lbl.textContent = (eta != null && eta < 24 * 3600) ? ('Free, full in ~' + durHuman(eta)) : 'Free on disk';
   } catch (_) {}
   // Top bar "Live" tab badge (only show count when > 0)
   const badge = document.getElementById('tab-live-badge');
@@ -3776,6 +4223,84 @@ function durHuman(sec) {
 
 // ── Monitor widgets: sparkline / continuity / per-site / alerts / top / RED alert
 let _lastHealthLevel = 'healthy';
+// ── Alerts feed ────────────────────────────────────────────────────────
+// Events are {ts (epoch s), level, msg}. We group identical messages, let the
+// user filter by severity and dismiss individually or clear all. Dismissals
+// are keyed by signature+timestamp so a genuinely NEW recurrence reappears.
+let _alertFilter = 'all';
+let _alertDismissed = {};   // signature -> newest ts dismissed
+let _alertClearedBefore = 0;
+window._lastAlerts = [];
+
+function _alertSig(ev) { return (ev.level || '') + '|' + (ev.msg || ''); }
+
+function setAlertFilter(f) {
+  _alertFilter = f;
+  document.querySelectorAll('.alert-seg[data-alert-filter]').forEach(b =>
+    b.classList.toggle('active', b.dataset.alertFilter === f));
+  renderAlerts();
+}
+function clearAlerts() {
+  const now = Date.now() / 1000;
+  _alertClearedBefore = Math.max(_alertClearedBefore, now);
+  renderAlerts();
+  try { toast('Events cleared', 'info'); } catch (_) {}
+}
+function dismissAlert(idx) {
+  // Hide every current instance of this message; a later recurrence returns.
+  const g = (window._alertRows || [])[idx];
+  if (!g) return;
+  _alertDismissed[g.sig] = Math.max(_alertDismissed[g.sig] || 0, g.ts);
+  renderAlerts();
+}
+function renderAlerts() {
+  const el = document.getElementById('mon-alerts');
+  if (!el) return;
+  const raw = window._lastAlerts || [];
+  // Filter: severity + cleared-before + per-signature dismissals.
+  const visible = raw.filter(ev => {
+    if (ev.ts <= _alertClearedBefore) return false;
+    const d = _alertDismissed[_alertSig(ev)];
+    if (d && ev.ts <= d) return false;
+    if (_alertFilter === 'WARNING') return ev.level === 'WARNING';
+    if (_alertFilter === 'ERROR') return ev.level === 'ERROR';
+    return true;
+  });
+  // Group identical messages, keep newest ts, count occurrences.
+  const groups = new Map();
+  visible.forEach(ev => {
+    const sig = _alertSig(ev);
+    const g = groups.get(sig);
+    if (g) { g.count++; if (ev.ts > g.ts) g.ts = ev.ts; }
+    else groups.set(sig, { level: ev.level, msg: ev.msg, ts: ev.ts, count: 1, sig });
+  });
+  const rows = [...groups.values()].sort((a, b) => b.ts - a.ts);
+  window._alertRows = rows;
+  // Count badge = number of ERROR/WARNING groups currently shown.
+  const badge = document.getElementById('alert-count');
+  if (badge) {
+    const n = rows.length;
+    badge.textContent = n > 99 ? '99+' : n;
+    badge.hidden = n === 0;
+    badge.style.background = rows.some(r => r.level === 'ERROR') ? 'var(--bad)' : 'var(--warn)';
+  }
+  if (!rows.length) {
+    el.innerHTML = '<span class="muted">' +
+      (raw.length ? 'no events match this filter' : 'no recent warnings \u2014 all clear') + '</span>';
+    return;
+  }
+  el.innerHTML = rows.map((g, i) => {
+    const t = relTime(new Date(g.ts * 1000).toISOString());
+    return `<div class="ev ${g.level}">` +
+      `<span class="lv"></span>` +
+      `<span class="t">${t}</span>` +
+      `<span class="m" data-tip="${escapeHtml(g.msg)}">${escapeHtml(g.msg)}</span>` +
+      (g.count > 1 ? `<span class="n">×${g.count}</span>` : '') +
+      `<button class="x" title="Dismiss" aria-label="Dismiss event" onclick="dismissAlert(${i})">×</button>` +
+      `</div>`;
+  }).join('');
+}
+
 function _liveApplyMonitor(s) {
   // Speed sparkline
   try {
@@ -3791,46 +4316,40 @@ function _liveApplyMonitor(s) {
   // Continuity
   try {
     const c = document.getElementById('mon-continuity');
-    if (c) c.textContent = 'avg fragment ' + (s.avg_fragment_mb ? Math.round(s.avg_fragment_mb) + ' MB' : '–') +
-      ' · avg ' + (s.download_bps_avg > 0 ? bytesHuman(s.download_bps_avg) + '/s' : '0 B/s');
+    if (c) c.textContent = 'avg fragment ' + (s.avg_fragment_mb ? Math.round(s.avg_fragment_mb) + ' MB' : '…') +
+      ', avg ' + (s.download_bps_avg > 0 ? bytesHuman(s.download_bps_avg) + '/s' : '0 B/s');
   } catch (_) {}
   // Per-site RAG dots
   try {
     const el = document.getElementById('mon-site-dots'), sites = s.sites || [];
     if (el) el.innerHTML = sites.length ? sites.map(x => {
-      // enabled may be absent on an older backend — treat that as ON.
+      // enabled may be absent on an older backend, treat that as ON.
       const on = (x.enabled !== false);
       const tip = on
-        ? `${x.recording}/${x.public} recording, ${x.error} error — click to STOP recording ${x.site}`
-        : `${x.site} recording is OFF — click to resume`;
+        ? `${x.recording}/${x.public} recording, ${x.error} error, click to STOP recording ${x.site}`
+        : `${x.site} recording is OFF, click to resume`;
       return `<span class="site-dot tog ${on ? '' : 'disabled'}" role="button" tabindex="0"`
         + ` data-site="${escapeHtml(x.site)}" data-on="${on ? 1 : 0}" data-tip="${escapeHtml(tip)}">`
         + `<span class="d ${on ? x.level : 'off'}"></span>`
         + `<span class="nm">${escapeHtml(x.site)}</span> `
         + (on ? x.recording : '<span class="off-tag">OFF</span>')
         + `</span>`;
-    }).join('') : '<span class="muted">–</span>';
+    }).join('') : '<span class="muted">…</span>';
   } catch (_) {}
-  // Alerts feed
-  try {
-    const el = document.getElementById('mon-alerts'), a = s.alerts || [];
-    if (el) el.innerHTML = a.length ? a.map(ev => {
-      const t = new Date(ev.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      return `<div class="ev ${ev.level}"><span class="t">${t}</span><span class="m" data-tip="${escapeHtml(ev.msg)}">${escapeHtml(ev.msg)}</span></div>`;
-    }).join('') : '<span class="muted">no recent warnings</span>';
-  } catch (_) {}
+  // Alerts feed (grouped, filterable, dismissible, see renderAlerts)
+  try { window._lastAlerts = s.alerts || []; renderAlerts(); } catch (_) {}
   // Top recorders
   try {
     const el = document.getElementById('mon-top'), t = s.top_recorders || [];
     if (el) el.innerHTML = t.length ? t.map(r =>
       `<div class="toprow"><span class="nm">${escapeHtml(r.username)} <span class="muted">${escapeHtml(r.site)}</span></span><span class="mb">${r.mb} MB</span></div>`).join('')
-      : '<span class="muted">–</span>';
+      : '<span class="muted">…</span>';
   } catch (_) {}
   // RED desktop + sound alert (only on transition INTO problem)
   try {
     const lvl = (s.health && s.health.level) || 'healthy';
     if (lvl === 'problem' && _lastHealthLevel !== 'problem')
-      _notifyRed('Harvestr problem — ' + (((s.health || {}).reasons || []).join('; ') || 'recorder needs attention'));
+      _notifyRed(BRAND + ' problem, ' + (((s.health || {}).reasons || []).join('; ') || 'recorder needs attention'));
     _lastHealthLevel = lvl;
   } catch (_) {}
 }
@@ -3846,14 +4365,14 @@ async function pollVpnStatus() {
     // "armed" needs BOTH the switch on and a usable CLI+locations; say which
     // is missing rather than a bare "off" the user can't act on.
     const rot = !on ? 'rotation OFF'
-              : v.account_expired ? 'rotation paused · Mullvad account expired'
-              : v.other_vpn ? ('rotation paused · ' + v.other_vpn + ' is the active VPN')
-              : (v.configured ? ('rotation armed · ' + (v.locations || []).join('/'))
+              : v.account_expired ? 'rotation paused, Mullvad account expired'
+              : v.other_vpn ? ('rotation paused, ' + v.other_vpn + ' is the active VPN')
+              : (v.configured ? ('rotation armed, ' + (v.locations || []).join('/'))
                               : 'rotation on, but Mullvad CLI/locations missing');
     const last = (v.last_rotate_ago_s != null) ? ('last rotate ' + durHuman(v.last_rotate_ago_s) + ' ago') : 'no rotations yet';
     el.innerHTML =
-      `<div><b>${flag} ${v.country || '?'}</b> <span class="muted">${escapeHtml([v.provider, v.relay].filter(Boolean).join(' · '))}</span></div>` +
-      `<div>${escapeHtml(v.exit_ip || '–')} <span class="muted">${v.connected ? 'connected' : (v.provider ? 'reconnecting' : 'no VPN')}</span></div>` +
+      `<div><b>${flag} ${v.country || '?'}</b> <span class="muted">${escapeHtml([v.provider, v.relay].filter(Boolean).join(', '))}</span></div>` +
+      `<div>${escapeHtml(v.exit_ip || '…')} <span class="muted">${v.connected ? 'connected' : (v.provider ? 'reconnecting' : 'no VPN')}</span></div>` +
       `<div class="vpn-rot-row">` +
         `<button class="vpn-toggle ${on ? 'on' : 'off'}" id="vpn-rot-toggle"` +
         ` role="switch" aria-checked="${on}"` +
@@ -3890,7 +4409,7 @@ function _notifyRed(msg) {
   try { toast(msg, 'error'); } catch (_) {}
   try {
     if ('Notification' in window) {
-      if (Notification.permission === 'granted') new Notification('Harvestr', { body: msg });
+      if (Notification.permission === 'granted') new Notification(BRAND, { body: msg });
       else if (Notification.permission !== 'denied') Notification.requestPermission();
     }
   } catch (_) {}
@@ -3985,7 +4504,7 @@ function renderLiveModels() {
     if (m.status === 'PUBLIC') cls.push('live-now');
     if (m.status === 'ERROR' || m.status === 'NOTEXIST' || m.status === 'DELETED') cls.push('error-state');
     if (!m.running && (m.status === 'OFFLINE' || m.status === 'NOTRUNNING')) cls.push('paused-state');
-    const size = m.size_bytes ? bytesHuman(m.size_bytes) : '–';
+    const size = m.size_bytes ? bytesHuman(m.size_bytes) : '…';
 
     // Hero thumbnail
     const hero = m.thumb_url || m.avatar_url;
@@ -4015,16 +4534,16 @@ function renderLiveModels() {
       : '';
 
     // Frequency / history
-    const lastOn = m.last_online_ts ? relTime(m.last_online_ts) : '–';
-    const nextPred = m.next_predicted_ts ? relTime(m.next_predicted_ts) : '–';
-    // Coerce stats to numbers before arithmetic – the backend can serialize
+    const lastOn = m.last_online_ts ? relTime(m.last_online_ts) : '…';
+    const nextPred = m.next_predicted_ts ? relTime(m.next_predicted_ts) : '…';
+    // Coerce stats to numbers before arithmetic, the backend can serialize
     // these as strings for some models, and `"5.2".toFixed` throws, which was
     // the Chaturbate-card "render error" root cause.
     const _hrs = Number(m.online_hours_7d) || 0;
-    const hoursW = _hrs ? _hrs.toFixed(1) + 'h' : '–';
+    const hoursW = _hrs ? _hrs.toFixed(1) + 'h' : '…';
     const sessW = Number(m.online_sessions_7d) || 0;
     const _avg = Number(m.avg_session_minutes) || 0;
-    const avgMin = _avg ? Math.round(_avg) + 'm' : '–';
+    const avgMin = _avg ? Math.round(_avg) + 'm' : '…';
     const lastOnClass = m.last_online_ts ? 'good' : '';
     const freqGrid = (m.last_online_ts || m.next_predicted_ts || sessW > 0)
       ? `<div class="freq-grid">
@@ -4070,13 +4589,13 @@ function renderLiveModels() {
           Start
         </button>`;
     }
-    // Folder – opens live_dir/<user> [SITE]/ in explorer
+    // Folder, opens live_dir/<user> [SITE]/ in explorer
     actions += `
       <button class="ghost icon-only" onclick="liveOpenFolder('${u}','${escapeHtml(m.site_slug || m.site)}')"
               data-tip="Open recordings folder on disk" aria-label="Open folder">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       </button>`;
-    // Repair – checks every recorded file in this model's folder, fixes
+    // Repair, checks every recorded file in this model's folder, fixes
     // what it can (remux or re-encode) and flags the hopeless ones.
     actions += `
       <button class="ghost icon-only" onclick="liveRepair('${u}','${s}')"
@@ -4166,10 +4685,10 @@ function numHuman(n) {
 }
 
 function relTime(iso) {
-  if (!iso) return '–';
+  if (!iso) return '…';
   const now = Date.now();
   const t = new Date(iso).getTime();
-  if (isNaN(t)) return '–';
+  if (isNaN(t)) return '…';
   const diffSec = Math.floor((t - now) / 1000);
   const future = diffSec > 0;
   const d = Math.abs(diffSec);
@@ -4179,6 +4698,7 @@ function relTime(iso) {
   else if (d < 86400) out = Math.floor(d/3600) + 'h';
   else if (d < 7*86400) out = Math.floor(d/86400) + 'd';
   else out = Math.floor(d/86400) + 'd';
+  if (out === 'now') return 'now';
   return future ? 'in ' + out : out + ' ago';
 }
 
@@ -4269,7 +4789,7 @@ async function liveStop(username, site) {
 async function livePause(username, site) {
   // Soft-stop: keep the model in the tracking list but stop polling.
   // Resume via the Start button. Backend just calls stop() without
-  // removing – same endpoint, different UX framing.
+  // removing, same endpoint, different UX framing.
   const res = await apiPostOk('/api/live/pause', {username, site});
   if (res.ok) {
     try { toast(`Paused ${username}`); } catch(_){}
@@ -4307,11 +4827,11 @@ function _repairSummaryText(s) {
   const parts = [];
   if (c.ok)        parts.push(`${c.ok} already ok`);
   if (c.remuxed)   parts.push(`<b style="color:var(--good)">${c.remuxed} remuxed</b>`);
-  if (c.reencoded) parts.push(`<b style="color:#7fd0ff">${c.reencoded} re-encoded</b>`);
+  if (c.reencoded) parts.push(`<b style="color:var(--accent)">${c.reencoded} re-encoded</b>`);
   if (c.deleted)   parts.push(`<b style="color:var(--bad)">${c.deleted} deleted</b>`);
   if (c.failed)    parts.push(`<b style="color:var(--warn)">${c.failed} still broken</b>`);
   if (!parts.length) parts.push('no files found to repair');
-  return `Scanned <b>${s.total || 0}</b> files · ` + parts.join(' · ');
+  return `Scanned <b>${s.total || 0}</b> files, ` + parts.join(', ');
 }
 
 function _fmtElapsed(startIso, endIso) {
@@ -4352,7 +4872,7 @@ async function _pollRepair() {
       finished: 'done', error: 'error',
     }[s.stage] || s.stage;
 
-    title.textContent = `${scopeLabel} – ${stageLabel}`;
+    title.textContent = `${scopeLabel}, ${stageLabel}`;
     const p = s.total > 0 ? Math.min(100, Math.round(100 * s.current / s.total)) : 0;
     pct.textContent = s.total ? `${s.current}/${s.total} (${p}%)` : '';
     elapsed.textContent = _fmtElapsed(s.started_at, s.finished_at);
@@ -4371,7 +4891,7 @@ async function _pollRepair() {
     } else if (s.stage === 'error') {
       banner.classList.add('error');
       if (_repairPollTimer) { clearInterval(_repairPollTimer); _repairPollTimer = null; }
-      toast('Repair failed – see log', 'error');
+      toast('Repair failed, see log', 'error');
     }
   } catch (e) {
     console.error('repair poll', e);
@@ -4387,7 +4907,7 @@ async function liveRepair(username, site) {
   const ok = await confirmDialog(
     `Check every recording for <b>${escapeHtml(username)}</b> on <b>${escapeHtml(site)}</b>?<br><br>` +
     `<b>Tier 1</b> (ffprobe): validate playability.<br>` +
-    `<b>Tier 2</b> (ffmpeg remux): fix missing moov atoms – no quality loss.<br>` +
+    `<b>Tier 2</b> (ffmpeg remux): fix missing moov atoms, no quality loss.<br>` +
     `<b>Tier 3</b> (ffmpeg re-encode): last-resort full re-encode.<br>` +
     `<br>Progress appears at the top of the Live tab. ` +
     `Files the recorder is currently writing to are skipped.`,
@@ -4407,14 +4927,14 @@ async function liveRepairAll() {
   const deleteUnfixable = await confirmDialog(
     `Sweep every model's recording folder and repair every video.<br><br>` +
     `<b>Delete unfixable files?</b><br>` +
-    `<b>YES</b> – files that even a full re-encode can't save are deleted (truncated header stubs etc).<br>` +
-    `<b>NO</b> – broken files stay on disk, flagged in the counts only.<br><br>` +
+    `<b>YES</b>, files that even a full re-encode can't save are deleted (truncated header stubs etc).<br>` +
+    `<b>NO</b>, broken files stay on disk, flagged in the counts only.<br><br>` +
     `Files currently being recorded are skipped either way.`,
     {title: 'Repair all recordings', tone: 'warn',
-     confirmLabel: 'YES – delete unfixable', cancelLabel: 'Keep broken files'});
+     confirmLabel: 'YES, delete unfixable', cancelLabel: 'Keep broken files'});
   // User chose: confirmLabel → true (delete); cancelLabel → false (keep);
   // backdrop/escape → false (treated as "keep", not a cancel of the whole
-  // operation – adjust below if you'd rather treat escape as cancel).
+  // operation, adjust below if you'd rather treat escape as cancel).
   try {
     const r = await api('/api/live/repair_all', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -4451,14 +4971,14 @@ async function liveToggleAll(on) {
     const r = await api('/api/live/toggle_all', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({running: on})});
     toast(`${on ? 'Started' : 'Stopped'} ${r.count} models`
-      + (r.skipped_disabled_sites ? ` (${r.skipped_disabled_sites} skipped — site off)` : ''), 'success');
+      + (r.skipped_disabled_sites ? ` (${r.skipped_disabled_sites} skipped, site off)` : ''), 'success');
     setTimeout(liveRefresh, 500);
   } catch(e) { toast('Error: '+e.message, 'error'); }
 }
 
 // ── Per-site recording switch ────────────────────────────────────────────
 // Click a dot in the per-site RAG strip to stop/resume recording for that
-// whole site. Takes effect immediately — turning a site off kills its
+// whole site. Takes effect immediately, turning a site off kills its
 // in-flight ffmpeg captures; no restart of Harvestr involved.
 async function liveToggleSite(site, on) {
   if (!on && !await confirmDialog(
@@ -4472,7 +4992,7 @@ async function liveToggleSite(site, on) {
       body: JSON.stringify({site, enabled: on})});
     const stopped = r.stopped_recording
       ? `, ${r.stopped_recording} recording${r.stopped_recording === 1 ? '' : 's'} stopped` : '';
-    toast(`${site} ${on ? 'ON' : 'OFF'} — ${r.models} model${r.models === 1 ? '' : 's'}${stopped}`,
+    toast(`${site} ${on ? 'ON' : 'OFF'}, ${r.models} model${r.models === 1 ? '' : 's'}${stopped}`,
           on ? 'success' : 'info');
     setTimeout(liveRefresh, 400);
   } catch(e) { toast('Error: '+e.message, 'error'); }
@@ -4549,7 +5069,7 @@ function renderDisk() {
 
   // Summary top-right
   document.getElementById('disk-summary').textContent =
-    `${d.performers.length} performers · ${bytesHuman(drv.archive_bytes || 0)} archived`;
+    `${d.performers.length} performers, ${bytesHuman(drv.archive_bytes || 0)} archived`;
 
   // Per-performer bars
   const perfs = [...d.performers];
@@ -4571,7 +5091,7 @@ function renderDisk() {
       <span class="psize">${bytesHuman(p.bytes)}</span>
       <span class="pcount">${p.files} files</span>
       <button class="xs danger" onclick="diskWipe('${escapeHtml(p.name).replace(/'/g,'&#39;')}')"
-              data-tip="Delete all videos for this performer" aria-label="Delete ${escapeHtml(p.name)}">✕</button>
+              data-tip="Delete all videos for this performer" aria-label="Delete ${escapeHtml(p.name)}"><svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>
     </div>`;
   }).join('') || `<div class="empty-state">No downloads yet.</div>`;
 }
@@ -4587,7 +5107,7 @@ async function diskWipe(performer) {
     const r = await api('/api/disk/wipe', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({performer, confirm: true})});
-    toast(`Removed ${r.removed} files · freed ${bytesHuman(r.bytes_freed)}`, 'success');
+    toast(`Removed ${r.removed} files, freed ${bytesHuman(r.bytes_freed)}`, 'success');
     loadDisk(true);
     loadHistory();
   } catch(e) { toast('Error: '+e.message, 'error'); }
@@ -4615,7 +5135,7 @@ async function diskPruneOlder() {
     const r = await api('/api/disk/prune_older', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({days, apply: true})});
-    toast(`Removed ${r.removed} files · freed ${bytesHuman(r.bytes_freed)}`, 'success');
+    toast(`Removed ${r.removed} files, freed ${bytesHuman(r.bytes_freed)}`, 'success');
     loadDisk(true); loadHistory();
   } catch(e) { toast('Error: '+e.message, 'error'); }
 }
@@ -4634,11 +5154,11 @@ async function diskPruneToFree() {
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({target_free_gb: gb})});
     if (preview.nothing_to_do) {
-      toast(`Already have ${preview.already_free_gb.toFixed(1)} GB free – no action needed`);
+      toast(`Already have ${preview.already_free_gb.toFixed(1)} GB free, no action needed`);
       return;
     }
     const shortfall = preview.still_needed_bytes > 0
-      ? `<br><br><span style="color: var(--warn)">Not enough old content – would still be ${bytesHuman(preview.still_needed_bytes)} short of target.</span>` : '';
+      ? `<br><br><span style="color: var(--warn)">Not enough old content, would still be ${bytesHuman(preview.still_needed_bytes)} short of target.</span>` : '';
     if (!await confirmDialog(
           `Would delete <b>${preview.would_delete}</b> files to free <b>${bytesHuman(preview.would_free_bytes)}</b>.${shortfall}`,
           {title: 'Confirm free-up', tone: 'danger',
@@ -4646,7 +5166,7 @@ async function diskPruneToFree() {
     const r = await api('/api/disk/prune_to_free', {method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({target_free_gb: gb, apply: true})});
-    toast(`Removed ${r.removed} files · freed ${bytesHuman(r.bytes_freed)}`, 'success');
+    toast(`Removed ${r.removed} files, freed ${bytesHuman(r.bytes_freed)}`, 'success');
     loadDisk(true); loadHistory();
   } catch(e) { toast('Error: '+e.message, 'error'); }
 }
@@ -4744,7 +5264,7 @@ function openBulkAdd() {
   document.getElementById('bulkadd-title').textContent = 'Bulk add performers';
   document.getElementById('bulkadd-sub').innerHTML =
     'One username per line.<br>' +
-    'Or upload a <code>config.json</code> export – we merge <code>performers</code> + enabled sites.';
+    'Or upload a <code>config.json</code> export, we merge <code>performers</code> + enabled sites.';
   document.getElementById('bulkadd-text').placeholder =
     'alice_example\nbob_example\n# lines starting with # are comments';
   document.getElementById('bulkadd-modal').classList.add('show');
@@ -4755,7 +5275,7 @@ function openLiveBulkAdd() {
   _bulkaddMode = 'live';
   document.getElementById('bulkadd-title').textContent = 'Bulk add live models';
   document.getElementById('bulkadd-sub').innerHTML =
-    'One per line: <code>username Site</code> – room IDs auto-resolved.<br>' +
+    'One per line: <code>username Site</code>, room IDs auto-resolved.<br>' +
     'Or upload a JSON array like <code>[{"username":"alice","site":"Chaturbate"}]</code>.';
   document.getElementById('bulkadd-text').placeholder =
     'alice Chaturbate\nbob StripChat\n# username site (one per line)';
@@ -4796,7 +5316,7 @@ function bulkaddLoadFile(e) {
         toast(`Loaded ${f.name}`, 'success');
       }
     } catch (err) {
-      // Not JSON – treat as plaintext
+      // Not JSON, treat as plaintext
       document.getElementById('bulkadd-text').value = text;
       toast(`Loaded ${f.name} (plaintext)`);
     }
@@ -4833,7 +5353,7 @@ async function bulkaddSubmit() {
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(body)});
       let msg = `Added ${r.added} live models (total ${r.total})`;
-      if (r.errors && r.errors.length) msg += ` · ${r.errors.length} errors`;
+      if (r.errors && r.errors.length) msg += `, ${r.errors.length} errors`;
       toast(msg, r.errors && r.errors.length ? 'info' : 'success');
       if (r.errors && r.errors.length) console.warn('bulk-add errors:', r.errors);
       window._bulkaddImportedEntries = null;
@@ -4862,6 +5382,8 @@ const _paletteCmds = [
   {label:'Start all live models', kbd:'',     run:() => liveToggleAll(true)},
   {label:'Stop all live models',  kbd:'',     run:() => liveToggleAll(false)},
   {label:'Enable Tor',           kbd:'',      run:() => enableTor()},
+  {label:'Toggle light / dark theme', kbd:'', run:() => toggleTheme()},
+  {label:'Add from browser (bookmarklet)…', kbd:'', run:() => { switchTab('live'); const el = document.getElementById('bkm-card'); if (el) el.scrollIntoView({behavior:'smooth', block:'center'}); }},
 ];
 let _paletteSelected = 0;
 
@@ -4914,7 +5436,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
     e.preventDefault(); openPalette();
   } else if (e.key === 'Escape') {
-    // Close whichever modal is open (dialog first – it returns a Promise)
+    // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
     ['palette-modal','bulkadd-modal','preview-modal'].forEach(id => {
@@ -4931,6 +5453,12 @@ document.addEventListener('keydown', (e) => {
 
 // ── Initial load + polling ───────────────────────────────────────────────
 (async () => {
+  buildBookmarklet();
+  // Mark the default sort chips active so the current sort is always visible.
+  try {
+    document.querySelectorAll('.chip[data-sort]').forEach(el => el.classList.toggle('active', el.dataset.sort === _liveSort));
+    document.querySelectorAll('.chip[data-disk-sort]').forEach(el => el.classList.toggle('active', el.dataset.diskSort === _diskSort));
+  } catch (_) {}
   await loadSites();
   await loadAuth();
   await loadConfig();
@@ -4943,7 +5471,7 @@ document.addEventListener('keydown', (e) => {
   setInterval(loadHistory, 15000);
   setInterval(loadAuth, 30000);
   setInterval(loadDisk, 20000);        // disk snapshot every 20s
-  // Live polling – only every 3s and only when Live tab visible
+  // Live polling, only every 3s and only when Live tab visible
   // Fast cheap stats poll (/api/live/summary) every 3s; the heavy full card
   // refresh (/api/live/status) every ~12s as a floor, plus immediately whenever
   // liveSummaryRefresh detects the counts changed. Stops re-rendering 1000+
@@ -5030,17 +5558,43 @@ threading.Thread(target=_monitor_subprocess, daemon=True).start()
 
 
 # ── API routes ───────────────────────────────────────────────────────────────
+# ── Branding ──────────────────────────────────────────────────────────────
+# Single source of truth for the product name + tagline. Change these two
+# strings to rebrand the entire UI (page titles, header, the /add landing page,
+# bookmarklet prompts, notifications). No middle dots in the tagline.
+BRAND_NAME = "Trove"
+BRAND_TAGLINE = "CATCH EVERYTHING"
+
+
+def _brand_ctx():
+    return {"brand": BRAND_NAME, "tagline": BRAND_TAGLINE}
+
+
 @app.route("/")
 def index():
     """Serve the SPA. Cache-Control headers force the browser to revalidate
-    on every load – the inline JS is large and changes frequently, and a
+    on every load, the inline JS is large and changes frequently, and a
     stale cache from an earlier session causes silent rendering failures
     (UI loads but stays blank because the JS expects a different DOM
     shape or API response than what's now served)."""
-    resp = make_response(render_template_string(INDEX_HTML))
+    resp = make_response(render_template_string(INDEX_HTML, **_brand_ctx()))
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
+    return resp
+
+
+@app.route("/add")
+def add_landing():
+    """One-click "add a model" landing page used by the browser bookmarklet.
+
+    The bookmarklet runs on e.g. stripchat.com and can't POST JSON to this
+    origin without tripping CORS, so instead it opens THIS page (served by
+    Harvestr itself) with ?u=<user>&site=<Site>&room=<id>. The page then does
+    the add with a same-origin fetch, no CORS, and the user gets real visual
+    confirmation instead of a silent beacon."""
+    resp = make_response(render_template_string(ADD_PAGE_HTML, **_brand_ctx()))
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return resp
 
 
@@ -5050,7 +5604,7 @@ def api_status():
 
     _state["running"] only tracks archive jobs started BY this webui
     process. If the user started the downloader directly from the CLI
-    (or before we restarted) we wouldn't see it – so we also check the
+    (or before we restarted) we wouldn't see it, so we also check the
     shared _progress.json (written by any downloader process) and the
     live manager for recording models. Any of these means "not idle"."""
     with _state_lock:
@@ -5483,7 +6037,7 @@ def api_open_folder():
     except Exception as e:
         return jsonify({"error": f"bad path: {e}"}), 400
 
-    # Security: stay within our downloads tree (or script dir) — plus the live
+    # Security: stay within our downloads tree (or script dir), plus the live
     # recordings root, which may live on another drive (e.g. E:\F\Recordings)
     # and would otherwise be wrongly blocked.
     roots = [DOWNLOADS_DIR.resolve(), SCRIPT_DIR.resolve()]
@@ -5665,7 +6219,7 @@ def api_run():
     """Start the archive download subprocess.
 
     Mutual exclusion: stops every running Live bot before launching the
-    archive subprocess. The two modes can't be active at once – a running
+    archive subprocess. The two modes can't be active at once, a running
     archive saturates the same network/CPU/disk pipes Live needs to keep
     its open RTMP/HLS streams from dropping segments."""
     global _runner_thread
@@ -5711,15 +6265,15 @@ def api_run():
 @app.route("/api/stop", methods=["POST"])
 def api_stop():
     """Stop the archive subprocess. Always clears _progress.json's running
-    flag so the UI updates immediately – otherwise the front-end keeps
+    flag so the UI updates immediately, otherwise the front-end keeps
     showing 'probing' even after the process is dead, and Start stays
     disabled. Also handles the case where the subprocess was started from
     the CLI (not by us) by reading the PID out of _progress.json."""
-    # _kill_archive_subprocess is idempotent – it kills our tracked process
+    # _kill_archive_subprocess is idempotent, it kills our tracked process
     # AND any external PID found in _progress.json, then clears the flag.
     killed = _kill_archive_subprocess(timeout=10.0)
     if not killed and not _archive_is_running():
-        # Nothing was running and nothing was killed – but also nothing's
+        # Nothing was running and nothing was killed, but also nothing's
         # stuck. Still return OK so the UI can re-enable Start cleanly.
         return jsonify({"ok": True, "was_running": False})
     return jsonify({"ok": True, "was_running": True, "killed": killed})
@@ -5728,7 +6282,7 @@ def api_stop():
 @app.route("/api/disk")
 def api_disk():
     """Snapshot: per-performer bytes, per-site totals, free space on drive.
-    Cached for 3 s on the backend – safe to poll aggressively."""
+    Cached for 3 s on the backend, safe to poll aggressively."""
     if not _disk:
         return jsonify({"error": "disk manager unavailable"}), 500
     force = request.args.get("force") == "1"
@@ -5737,7 +6291,7 @@ def api_disk():
 
 @app.route("/api/disk/wipe", methods=["POST"])
 def api_disk_wipe():
-    """Delete every video for one performer. Hard op – requires confirm."""
+    """Delete every video for one performer. Hard op, requires confirm."""
     if not _disk:
         return jsonify({"error": "disk manager unavailable"}), 500
     body = request.get_json(force=True) or {}
@@ -5868,7 +6422,7 @@ def _live_snapshot_cached():
 def api_live_status():
     """Snapshot of every live model and its current state (cached ~1.5 s)."""
     if not _live:
-        # Distinguish "still starting" from "not installed" — during the boot
+        # Distinguish "still starting" from "not installed", during the boot
         # window the fleet is restoring, and reporting available:false made the
         # UI show a hard error for something that fixes itself.
         return jsonify({**_live_boot_state(), "models": [], "summary": {}})
@@ -5990,7 +6544,7 @@ def api_live_stop():
 def api_live_pause():
     """Pause is a soft-stop: model stays in the list, thread stops, the UI
     shows a 'PAUSED' chip and a Start button to resume. Internally the
-    same as stop_model() – the UI just presents it differently."""
+    same as stop_model(), the UI just presents it differently."""
     if not _live:
         return jsonify({"error": "live recording unavailable"}), 503
     body = request.get_json(force=True) or {}
@@ -6066,7 +6620,7 @@ def api_live_toggle_site():
 
 @app.route("/api/live/repair", methods=["POST"])
 def api_live_repair():
-    """Kick off a repair job for one model. Returns immediately – the UI
+    """Kick off a repair job for one model. Returns immediately, the UI
     polls /api/live/repair/status for progress."""
     if not _live:
         return jsonify({"error": "live recording unavailable"}), 503
@@ -6084,7 +6638,7 @@ def api_live_repair():
 
 @app.route("/api/live/repair_all", methods=["POST"])
 def api_live_repair_all():
-    """Kick off a full-sweep repair. Returns immediately – poll
+    """Kick off a full-sweep repair. Returns immediately, poll
     /api/live/repair/status for progress (current file, counts so far)."""
     if not _live:
         return jsonify({"error": "live recording unavailable"}), 503

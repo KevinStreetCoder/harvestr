@@ -8,6 +8,14 @@
 
 ---
 
+## 0. Decisions locked (2026-12-04)
+- **Free tier:** up to **5 recording sessions per rolling 24-hour window, each auto-capped at 1 hour** (resolves §3).
+- **Payments at launch:** **crypto only**, via self-hosted **BTCPay Server (non-custodial)**; card support deferred to a later phase (resolves §7 launch scope, §12 Q4).
+- **License model:** **subscription** (monthly/yearly) — fits usage metering and crypto renewals (resolves §12 Q2).
+- **Defaults (changeable):** Windows-first distribution; product name **Trove**.
+
+---
+
 ## 1. Read first: legal, payment & ethical constraints
 
 These are not footnotes; they dictate the model.

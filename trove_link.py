@@ -94,6 +94,10 @@ class RecorderLink:
         self.available = _IMPORT_ERROR is None
         self.last_error: Optional[str] = _IMPORT_ERROR
         self.connected = False
+        # True when an encrypted on-device account exists but is locked (no
+        # passphrase yet). The link degrades to unavailable, never blocks
+        # recording, and surfaces a locked state the UI can offer to unlock.
+        self.locked = False
         self.last_overview: Dict[str, Any] = {}
         self.last_connect_at: Optional[float] = None
 
@@ -122,18 +126,46 @@ class RecorderLink:
 
     # --- account bootstrap -------------------------------------------------
 
-    def _bootstrap_account(self) -> None:
+    def _bootstrap_account(self, passphrase: Optional[str] = None) -> None:
         try:
-            self._account = Account.load_or_create()
+            if passphrase is not None and Account is not None:
+                self._account = Account.load(passphrase)
+                if self._account is None:  # no account yet -> create (plaintext)
+                    self._account = Account.load_or_create()
+            else:
+                self._account = Account.load_or_create()
             self.fingerprint = _fp.machine_fingerprint()
             self._manager = EntitlementManager(self._account, fingerprint=self.fingerprint)
             transport = RequestsTransport(self.base_url, timeout=8.0)
             self._client = LicenseClient(
                 self._account, transport, manager=self._manager, fingerprint=self.fingerprint
             )
+            self.locked = False
         except Exception as exc:  # noqa: BLE001
-            self.available = False
-            self.last_error = f"account_bootstrap_failed: {exc!r}"
+            # An encrypted-but-locked account is a distinct, recoverable state:
+            # do not treat it as a hard failure that could prompt re-creation.
+            if type(exc).__name__ == "StateLocked":
+                self.locked = True
+                self.available = False
+                self.last_error = "account_locked"
+            else:
+                self.available = False
+                self.last_error = f"account_bootstrap_failed: {exc!r}"
+
+    def unlock(self, passphrase: str) -> Dict[str, Any]:
+        """Unlock an encrypted on-device account with its passphrase, then connect.
+
+        Safe to call when not locked (it just re-bootstraps). Never raises; the
+        result's ``locked``/``last_error`` report the outcome."""
+        if _IMPORT_ERROR is not None:
+            return self.status()
+        with self._lock:
+            self.available = True
+            self.last_error = None
+            self._bootstrap_account(passphrase=passphrase)
+        if self.available and not self.locked:
+            self.connect()
+        return self.status()
 
     # --- the automated connection -----------------------------------------
 
@@ -194,6 +226,7 @@ class RecorderLink:
             return {
                 "available": self.available,
                 "connected": self.connected,
+                "locked": self.locked,
                 "enforce": self.enforce,
                 "base_url": self.base_url,
                 "account_masked": mask_account_id(acct_id),

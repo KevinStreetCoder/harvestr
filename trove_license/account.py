@@ -17,13 +17,26 @@ from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
-from . import crypto, mnemonic, state
+from . import crypto, mnemonic, state, vault
 
 _SEED_INFO = b"trove-account-ed25519-v1"
 _ACCOUNT_ID_INFO = b"trove-account-id-v1"
+
+# Env passphrase for unattended (headless) unlock of an encrypted state. When
+# the state is encrypted and this is set, load() uses it automatically so the
+# recorder can still start without interactive input.
+_PASSPHRASE_ENV = "TROVE_STATE_PASSPHRASE"
+
+
+class StateLocked(Exception):
+    """The on-device account exists but is encrypted and no passphrase was given.
+
+    Callers MUST NOT create a new account in response -- that would orphan the
+    encrypted one. Surface a locked state and offer to unlock instead.
+    """
 
 
 def _derive_signing_seed(entropy: bytes) -> bytes:
@@ -45,6 +58,10 @@ class Account:
     public_key: bytes  # 32-byte Ed25519 public key
     recovery_phrase: str
     entropy: bytes  # root entropy the phrase encodes
+    # In-memory only (never serialized): the passphrase this account is
+    # encrypted with, if any. Set when loaded from / saved to an encrypted state
+    # so save() preserves the encryption mode instead of silently downgrading.
+    passphrase: Optional[str] = field(default=None, repr=False, compare=False)
 
     # --- construction ------------------------------------------------------
 
@@ -91,31 +108,80 @@ class Account:
     # the sensitive bit and is why this never lives in the recorder config.
 
     def save(self) -> None:
-        """Persist this account into the local state file, preserving caches."""
+        """Persist this account, preserving caches and its encryption mode.
+
+        If ``self.passphrase`` is set the root entropy is sealed at rest
+        (``entropy_enc``) and no plaintext ``entropy`` is written; otherwise the
+        plaintext form is written exactly as before (the default)."""
         data = state.load_state()
-        data["account"] = {
+        acct: dict = {
             "version": 1,
             "account_id": self.account_id,
-            "entropy": crypto.b64u_encode(self.entropy),
             "public_key": self.public_key_b64(),
         }
+        if self.passphrase:
+            acct["entropy_enc"] = vault.seal(self.entropy, self.passphrase)
+        else:
+            acct["entropy"] = crypto.b64u_encode(self.entropy)
+        data["account"] = acct
         state.save_state(data)
 
+    @staticmethod
+    def is_encrypted() -> bool:
+        """True iff a persisted account exists and is sealed with a passphrase."""
+        acct = state.load_state().get("account") or {}
+        return bool(acct.get("entropy_enc"))
+
+    @staticmethod
+    def exists() -> bool:
+        """True iff any persisted account (plaintext or sealed) is present."""
+        acct = state.load_state().get("account") or {}
+        return bool(acct.get("entropy") or acct.get("entropy_enc"))
+
     @classmethod
-    def load(cls) -> Optional["Account"]:
-        """Load the persisted account, or ``None`` if the device has none yet."""
+    def load(cls, passphrase: Optional[str] = None) -> Optional["Account"]:
+        """Load the persisted account, or ``None`` if the device has none yet.
+
+        For an encrypted state: use ``passphrase`` (or the ``TROVE_STATE_PASSPHRASE``
+        env for headless unlock); raise :class:`StateLocked` if neither is given,
+        and :class:`~trove_license.vault.BadPassphrase` if it is wrong."""
         data = state.load_state()
         acct = data.get("account")
         if not acct:
             return None
+        if acct.get("entropy_enc"):
+            pw = passphrase if passphrase is not None else os.environ.get(_PASSPHRASE_ENV)
+            if not pw:
+                raise StateLocked("account state is encrypted; a passphrase is required")
+            entropy = vault.open_blob(acct["entropy_enc"], pw)  # raises BadPassphrase on wrong pw
+            obj = cls.from_entropy(entropy)
+            obj.passphrase = pw
+            return obj
         return cls.from_entropy(crypto.b64u_decode(acct["entropy"]))
 
     @classmethod
     def load_or_create(cls) -> "Account":
-        """Return the existing account, creating and persisting one on first run."""
-        existing = cls.load()
+        """Return the existing account, creating and persisting one on first run.
+
+        If an encrypted account exists but is locked, raise :class:`StateLocked`
+        rather than creating a new one (which would orphan the encrypted account)."""
+        existing = cls.load()  # may raise StateLocked / BadPassphrase -- do NOT swallow
         if existing is not None:
             return existing
         acct = cls.generate()
         acct.save()
         return acct
+
+    # --- encryption at rest (opt-in, spec §6.2) ---------------------------
+
+    def encrypt_at_rest(self, passphrase: str) -> None:
+        """Seal the account on disk under ``passphrase`` (re-writes the state)."""
+        if not passphrase:
+            raise ValueError("passphrase required")
+        self.passphrase = passphrase
+        self.save()
+
+    def decrypt_at_rest(self) -> None:
+        """Remove at-rest encryption, re-writing the state as plaintext."""
+        self.passphrase = None
+        self.save()

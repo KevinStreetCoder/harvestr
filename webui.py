@@ -2218,6 +2218,16 @@ INDEX_HTML = r"""
     background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--r-md);
   }
   .acct-privacy strong { color: var(--text-2); font-weight: 600; }
+  /* Locked (encrypted-at-rest) unlock prompt */
+  .acct-card:not(.locked) #am-locked { display: none; }
+  .am-locked { margin: 0 0 14px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--r-md); background: var(--bg-2); }
+  .am-locked-msg { font-size: 12.5px; color: var(--text-2); margin: 0 0 10px; line-height: 1.5; }
+  .am-locked-input { width: 100%; padding: 8px 10px; border: 1px solid var(--border-2); border-radius: var(--r-md); background: var(--bg); color: var(--text); font-size: 13px; margin-bottom: 8px; }
+  .am-locked-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+  .am-locked-err { color: var(--bad); font-size: 12px; margin: 0 0 8px; }
+  .am-locked-err[hidden] { display: none; }
+  .acct-card.locked #am-usage, .acct-card.locked #am-grid, .acct-card.locked .acct-sec-title,
+  .acct-card.locked #am-bridge, .acct-card.locked #am-activity, .acct-card.locked .acct-privacy { display: none !important; }
   .acct-actions { display: flex; align-items: center; gap: 8px; padding: 12px 20px 18px; flex-wrap: wrap; }
   .acct-actions .spacer { flex: 1 1 auto; }
   @media (max-width: 480px) { .acct-grid { grid-template-columns: 1fr; } }
@@ -3222,6 +3232,12 @@ INDEX_HTML = r"""
       <div class="acct-hero">
         <span class="acct-badge" id="am-badge"><span class="dot"></span><span id="am-badge-label">Account</span></span>
         <span class="acct-idwrap"><span class="acct-id" id="am-id"></span></span>
+      </div>
+      <div class="am-locked" id="am-locked">
+        <p class="am-locked-msg">This device's account is encrypted. Enter your passphrase to unlock it, nothing is sent anywhere.</p>
+        <input class="am-locked-input" id="am-locked-pass" type="password" autocomplete="current-password" spellcheck="false" placeholder="Passphrase" onkeydown="if(event.key==='Enter'){unlockAccount()}"/>
+        <p class="am-locked-err" id="am-locked-err" hidden></p>
+        <button class="primary xs" id="am-locked-btn" onclick="unlockAccount()">Unlock</button>
       </div>
       <div class="acct-usage" id="am-usage" hidden>
         <div class="acct-usage-top">
@@ -6679,6 +6695,34 @@ function closeAccountModal(event) {
   if (_bridgeTimer) { clearInterval(_bridgeTimer); _bridgeTimer = null; }
 }
 
+// Unlock an encrypted on-device account (at-rest encryption, opt-in). The
+// passphrase is sent to the LOCAL recorder only, used in-process, never stored.
+async function unlockAccount() {
+  const inp = document.getElementById('am-locked-pass');
+  const err = document.getElementById('am-locked-err');
+  const btn = document.getElementById('am-locked-btn');
+  if (err) err.hidden = true;
+  const pass = inp ? inp.value : '';
+  if (!pass) { if (err) { err.textContent = 'Enter your passphrase'; err.hidden = false; } return; }
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch('/api/trove/unlock', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passphrase: pass })
+    });
+    const d = await r.json();
+    if (d && d.ok) {
+      if (inp) inp.value = '';
+      toast('Account unlocked', 'success');
+      await refreshTroveAcct();  // re-renders the panel (now unlocked)
+    } else {
+      if (err) { err.textContent = (d && d.locked) ? 'Wrong passphrase' : ('Could not unlock' + (d && d.reason ? ': ' + d.reason : '')); err.hidden = false; }
+    }
+  } catch (e) {
+    if (err) { err.textContent = 'Unlock failed: ' + e.message; err.hidden = false; }
+  } finally { if (btn) btn.disabled = false; }
+}
+
 // ── Remote-access (bridge) UI ─────────────────────────────────────────────
 // Shows whether a hosted dashboard may control this recorder, and lets the
 // operator mint a one-time pairing code (shown here, entered in the dashboard).
@@ -6749,14 +6793,19 @@ async function unpairBridge() {
 }
 function renderAccountModal(s) {
   s = s || { available: false, connected: false };
+  const locked = !!s.locked;
   const online = s.available !== false && s.connected;
+  const card = document.querySelector('#account-modal .acct-card');
+  if (card) card.classList.toggle('locked', locked);
   const badge = document.getElementById('am-badge');
   const badgeLbl = document.getElementById('am-badge-label');
   badge.classList.remove('is-paid', 'is-free', 'is-error');
-  if (!online) { badge.classList.add('is-error'); badgeLbl.textContent = 'Offline'; }
+  if (locked) { badge.classList.add('is-error'); badgeLbl.textContent = 'Locked'; }
+  else if (!online) { badge.classList.add('is-error'); badgeLbl.textContent = 'Offline'; }
   else if (s.paid) { badge.classList.add('is-paid'); badgeLbl.textContent = 'Paid'; }
   else { badge.classList.add('is-free'); badgeLbl.textContent = 'Free'; }
-  document.getElementById('am-id').textContent = s.account_masked || 'account unavailable';
+  document.getElementById('am-id').textContent = s.account_masked || (locked ? 'encrypted on this device' : 'account unavailable');
+  if (locked) return;  // the rest of the panel stays hidden until unlocked
 
   // Free-tier usage meter (hidden for paid / offline).
   const usage = document.getElementById('am-usage');
@@ -7244,6 +7293,22 @@ def api_trove_connect():
         return jsonify(trove_link.get_link().connect())
     except Exception as exc:  # noqa: BLE001
         return jsonify({"available": False, "last_error": repr(exc)}), 200
+
+
+@app.route("/api/trove/unlock", methods=["POST"])
+def api_trove_unlock():
+    """Unlock an encrypted on-device account with its passphrase (opt-in,
+    at-rest encryption). No-op when the account is not encrypted. The passphrase
+    is used in-process to decrypt the local key and is never stored or logged."""
+    try:
+        import trove_link
+        passphrase = (request.get_json(silent=True) or {}).get("passphrase") or ""
+        if not passphrase:
+            return jsonify({"ok": False, "reason": "missing_passphrase"}), 200
+        st = trove_link.get_link().unlock(passphrase)
+        return jsonify({"ok": bool(st.get("available") and not st.get("locked")), **st})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "reason": repr(exc)}), 200
 
 
 @app.route("/api/trove/activate", methods=["POST"])

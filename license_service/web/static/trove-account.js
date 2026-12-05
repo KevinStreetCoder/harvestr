@@ -15,18 +15,54 @@
 
   const $ = (id) => document.getElementById(id);
   function show(view) {
-    ["view-loading", "view-welcome", "view-phrase", "view-status"].forEach((v) =>
+    ["view-loading", "view-welcome", "view-unlock", "view-phrase", "view-status"].forEach((v) =>
       $(v).classList.toggle("hidden", v !== view));
   }
 
-  function saveSession(acct) {
-    try { localStorage.setItem(SS_KEY, acct._entropyB64); } catch (_) {}
+  // ── Local second factor state (all on-device; spec §6.2) ────────────────
+  // secState.passphrase is held in memory only after a successful unlock so the
+  // record can be re-saved when a factor is toggled. It is never persisted.
+  let secState = { encrypted: false, totp: null, passphrase: null };
+  let pendingUnlock = null; // { kind:'enc'|'plain', vault?, record? } during unlock
+
+  function parseStored(raw) {
+    if (!raw) return { kind: "empty" };
+    let obj = null;
+    try { obj = JSON.parse(raw); } catch (_) { obj = null; }
+    if (obj && typeof obj === "object" && obj.v) {
+      if (obj.enc) return { kind: "enc", vault: obj };
+      return { kind: "plain", record: { entropy: obj.entropy, totp: obj.totp || null } };
+    }
+    return { kind: "plain", record: { entropy: String(raw), totp: null } }; // legacy raw entropy
+  }
+
+  // Persist the account record honoring the current second-factor state.
+  async function persistAccount() {
+    if (!account) return;
+    const record = { entropy: account._entropyB64, totp: secState.totp || null };
+    let value;
+    if (secState.encrypted && secState.passphrase) {
+      const vault = await window.TroveCrypto.encryptRecord(record, secState.passphrase);
+      value = JSON.stringify(vault);
+    } else {
+      value = JSON.stringify({ v: 1, enc: false, entropy: record.entropy, totp: record.totp });
+    }
+    try { localStorage.setItem(SS_KEY, value); } catch (_) {}
+    try { sessionStorage.removeItem(SS_KEY); } catch (_) {}
     if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
+  }
+
+  function saveSession(acct) {
+    // First save of a new/recovered account: no 2nd factor yet, plaintext record.
+    account = acct;
+    secState = { encrypted: false, totp: null, passphrase: null };
+    return persistAccount();
   }
   function clearSession() {
     try { localStorage.removeItem(SS_KEY); } catch (_) {}
-    // Clear a legacy sessionStorage copy from older builds too.
     try { sessionStorage.removeItem(SS_KEY); } catch (_) {}
+    secState = { encrypted: false, totp: null, passphrase: null };
+    pendingUnlock = null;
     if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
   }
 
@@ -67,6 +103,7 @@
     $("st-lastseen").textContent = fmtWhen(ov.last_seen);
     renderDevices(ov);
     loadReferral(ov);
+    renderSecurity();
     show("view-status");
   }
 
@@ -214,6 +251,10 @@
     $("st-cap").textContent = "1h 0m per session";
     $("st-lastseen").textContent = "service unreachable, tap Refresh";
     $("btn-upgrade").classList.remove("hidden");
+    // Device + referral cards need the service, but security is fully local.
+    if ($("card-devices")) $("card-devices").style.display = "none";
+    if ($("card-referral")) $("card-referral").style.display = "none";
+    renderSecurity();
     show("view-status");
   }
 
@@ -284,33 +325,183 @@
   function signOut() {
     account = null; clearSession();
     $("recover-phrase").value = "";
+    if ($("unlock-pass")) $("unlock-pass").value = "";
+    if ($("unlock-totp")) $("unlock-totp").value = "";
     show("view-welcome");
     toast("Signed out on this device", "info");
   }
 
+  async function finalizeSignedIn() {
+    if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
+    let ov = null;
+    try { ov = await loadOverview(); } catch (_) { ov = null; }
+    if (ov) renderStatus(ov); else renderStatusOffline();
+  }
+
+  // ── Unlock (local second factor) ────────────────────────────────────────
+  function showUnlockErr(msg) {
+    const err = $("unlock-err");
+    if (!err) return;
+    if (!msg) { err.style.display = "none"; return; }
+    err.textContent = msg; err.style.display = "";
+  }
+  function showUnlock(opts) {
+    $("unlock-pass-field").style.display = opts.passphrase ? "" : "none";
+    $("unlock-totp-field").style.display = opts.totp ? "" : "none";
+    $("unlock-pass").value = ""; $("unlock-totp").value = "";
+    showUnlockErr("");
+    show("view-unlock");
+    const f = opts.passphrase ? $("unlock-pass") : $("unlock-totp");
+    if (f) setTimeout(() => f.focus(), 60);
+  }
+  async function doUnlock(btn) {
+    showUnlockErr("");
+    const done = btnBusy(btn);
+    try {
+      if (pendingUnlock && pendingUnlock.kind === "enc") {
+        const pass = $("unlock-pass").value;
+        if (!pass) { showUnlockErr("Enter your passphrase"); return; }
+        let record;
+        try { record = await window.TroveCrypto.decryptRecord(pendingUnlock.vault, pass); }
+        catch (_) { showUnlockErr("Wrong passphrase"); return; }
+        if (record.totp) {
+          if ($("unlock-totp-field").style.display === "none") {
+            $("unlock-totp-field").style.display = "";
+            showUnlockErr("Enter your sign-in code to finish.");
+            setTimeout(() => $("unlock-totp").focus(), 60);
+            return;
+          }
+          const code = $("unlock-totp").value;
+          if (!code) { showUnlockErr("Enter your sign-in code"); return; }
+          if (!(await window.TroveCrypto.totpVerify(record.totp, code))) { showUnlockErr("Wrong or expired code"); return; }
+        }
+        secState = { encrypted: true, totp: record.totp || null, passphrase: pass };
+        account = await window.TroveCrypto.accountFromEntropyB64(record.entropy);
+        pendingUnlock = null;
+        await finalizeSignedIn();
+      } else if (pendingUnlock && pendingUnlock.kind === "plain") {
+        const code = $("unlock-totp").value;
+        if (!code) { showUnlockErr("Enter your sign-in code"); return; }
+        if (!(await window.TroveCrypto.totpVerify(pendingUnlock.record.totp, code))) { showUnlockErr("Wrong or expired code"); return; }
+        secState = { encrypted: false, totp: pendingUnlock.record.totp, passphrase: null };
+        account = await window.TroveCrypto.accountFromEntropyB64(pendingUnlock.record.entropy);
+        pendingUnlock = null;
+        await finalizeSignedIn();
+      }
+    } catch (e) { showUnlockErr(e.message || "Could not unlock"); }
+    finally { done(); }
+  }
+
+  // ── Security settings (2FA card in the status view) ─────────────────────
+  let pendingTotpSecret = null;
+  function renderSecurity() {
+    const encPill = $("sec-enc-pill"), totpPill = $("sec-totp-pill");
+    const encActions = $("sec-enc-actions"), totpActions = $("sec-totp-actions");
+    if (!encPill || !encActions) return;
+    encPill.className = "pill " + (secState.encrypted ? "on" : "off");
+    encPill.textContent = secState.encrypted ? "On" : "Off";
+    totpPill.className = "pill " + (secState.totp ? "on" : "off");
+    totpPill.textContent = secState.totp ? "On" : "Off";
+    const mk = (label, cls, fn) => { const b = document.createElement("button"); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
+    encActions.innerHTML = "";
+    if (secState.encrypted) {
+      encActions.appendChild(mk("Change passphrase", "ghost", () => openPassPanel(true)));
+      encActions.appendChild(mk("Remove", "ghost", removePassphrase));
+    } else {
+      encActions.appendChild(mk("Set a passphrase", "primary", () => openPassPanel(false)));
+    }
+    totpActions.innerHTML = "";
+    if (secState.totp) {
+      totpActions.appendChild(mk("Disable sign-in code", "ghost", disableTotp));
+    } else {
+      totpActions.appendChild(mk("Enable sign-in code", "primary", openTotpPanel));
+    }
+    $("sec-pass-panel").style.display = "none";
+    $("sec-totp-panel").style.display = "none";
+  }
+  function openPassPanel(isChange) {
+    $("sec-pass-label").textContent = isChange ? "New passphrase" : "New passphrase";
+    $("sec-pass1").value = ""; $("sec-pass2").value = "";
+    $("sec-totp-panel").style.display = "none";
+    $("sec-pass-panel").style.display = "";
+    setTimeout(() => $("sec-pass1").focus(), 60);
+  }
+  async function savePassphrase(btn) {
+    const p1 = $("sec-pass1").value, p2 = $("sec-pass2").value;
+    if (p1.length < 8) { toast("Use at least 8 characters", "error"); return; }
+    if (p1 !== p2) { toast("Passphrases do not match", "error"); return; }
+    const done = btnBusy(btn);
+    try {
+      secState.encrypted = true; secState.passphrase = p1;
+      await persistAccount();
+      toast("Key encrypted on this device", "success");
+      renderSecurity();
+    } catch (e) { toast("Could not set passphrase: " + e.message, "error"); }
+    finally { done(); }
+  }
+  async function removePassphrase() {
+    secState.encrypted = false; secState.passphrase = null;
+    await persistAccount();
+    toast("Passphrase removed, key stored unencrypted", "info");
+    renderSecurity();
+  }
+  async function openTotpPanel() {
+    pendingTotpSecret = window.TroveCrypto.randomTotpSecret();
+    $("sec-totp-secret").textContent = pendingTotpSecret;
+    const uri = window.TroveCrypto.totpUri(pendingTotpSecret, (account && account.accountId || "account").slice(0, 8), "Trove");
+    const a = $("sec-totp-uri"); a.textContent = uri; a.href = uri;
+    $("sec-totp-code").value = "";
+    $("sec-pass-panel").style.display = "none";
+    $("sec-totp-panel").style.display = "";
+    setTimeout(() => $("sec-totp-code").focus(), 60);
+  }
+  async function enableTotp(btn) {
+    const code = $("sec-totp-code").value;
+    if (!pendingTotpSecret) { toast("Generate a key first", "error"); return; }
+    const done = btnBusy(btn);
+    try {
+      if (!(await window.TroveCrypto.totpVerify(pendingTotpSecret, code))) {
+        toast("That code did not match, check your authenticator", "error"); return;
+      }
+      secState.totp = pendingTotpSecret; pendingTotpSecret = null;
+      await persistAccount();
+      toast("Sign-in code enabled", "success");
+      renderSecurity();
+    } catch (e) { toast("Could not enable: " + e.message, "error"); }
+    finally { done(); }
+  }
+  async function disableTotp() {
+    secState.totp = null;
+    await persistAccount();
+    toast("Sign-in code disabled", "info");
+    renderSecurity();
+  }
+
   // ── Boot ────────────────────────────────────────────────────────────────
   async function boot() {
-    let entropyB64 = null;
-    // Prefer the persisted account; fall back to a legacy sessionStorage copy.
-    try { entropyB64 = localStorage.getItem(SS_KEY) || sessionStorage.getItem(SS_KEY); } catch (_) {}
-    if (entropyB64) {
-      try {
-        account = await window.TroveCrypto.accountFromEntropyB64(entropyB64);
-      } catch (_) {
-        // Only a genuinely corrupt stored value (not a usable key) is cleared.
-        clearSession(); account = null;
-      }
-      if (account) {
-        // We have a valid local account: show the signed-in status, never the
-        // create/recover forms. A transient metering failure keeps us signed in.
-        if (window.TroveUI && window.TroveUI.reflectAuth) window.TroveUI.reflectAuth();
-        let ov = null;
-        try { ov = await loadOverview(); } catch (_) { ov = null; }
-        if (ov) renderStatus(ov); else renderStatusOffline();
-        return;
-      }
+    let raw = null;
+    try { raw = localStorage.getItem(SS_KEY) || sessionStorage.getItem(SS_KEY); } catch (_) {}
+    const parsed = parseStored(raw);
+    if (parsed.kind === "empty") { show("view-welcome"); return; }
+    if (parsed.kind === "enc") {
+      secState = { encrypted: true, totp: null, passphrase: null };
+      pendingUnlock = { kind: "enc", vault: parsed.vault };
+      showUnlock({ passphrase: true, totp: false });
+      return;
     }
-    show("view-welcome");
+    // plaintext record
+    secState = { encrypted: false, totp: parsed.record.totp || null, passphrase: null };
+    if (parsed.record.totp) {
+      pendingUnlock = { kind: "plain", record: parsed.record };
+      showUnlock({ passphrase: false, totp: true });
+      return;
+    }
+    try {
+      account = await window.TroveCrypto.accountFromEntropyB64(parsed.record.entropy);
+    } catch (_) {
+      clearSession(); account = null; show("view-welcome"); return;
+    }
+    await finalizeSignedIn();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -325,6 +516,17 @@
     on("btn-refresh", "click", (e) => { const d = btnBusy(e.currentTarget); refreshStatus().finally(d); });
     on("btn-signout", "click", signOut);
     on("btn-copy-ref", "click", () => myReferralCode && copyText(myReferralCode));
+    // Unlock view
+    on("btn-unlock", "click", (e) => doUnlock(e.currentTarget));
+    on("unlock-pass", "keydown", (e) => { if (e.key === "Enter") doUnlock($("btn-unlock")); });
+    on("unlock-totp", "keydown", (e) => { if (e.key === "Enter") doUnlock($("btn-unlock")); });
+    on("btn-unlock-signout", "click", signOut);
+    // Security (2FA) card
+    on("sec-pass-save", "click", (e) => savePassphrase(e.currentTarget));
+    on("sec-pass-cancel", "click", renderSecurity);
+    on("sec-totp-enable", "click", (e) => enableTotp(e.currentTarget));
+    on("sec-totp-cancel", "click", () => { pendingTotpSecret = null; renderSecurity(); });
+    on("sec-totp-copy", "click", () => pendingTotpSecret && copyText(pendingTotpSecret));
     boot();
   });
 })();

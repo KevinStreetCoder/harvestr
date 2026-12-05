@@ -515,6 +515,23 @@ def account_page() -> str:
     </div>
   </section>
 
+  <!-- UNLOCK (when a 2nd factor is set on this device) -->
+  <section id="view-unlock" class="hidden">
+    <h2 class="page-title">Unlock your account</h2>
+    <p class="page-sub">This device has a second factor set. Unlock locally, nothing is sent anywhere.</p>
+    <div class="card">
+      <label class="field" id="unlock-pass-field"><span>Passphrase</span>
+        <input id="unlock-pass" type="password" autocomplete="current-password" spellcheck="false"/>
+      </label>
+      <label class="field" id="unlock-totp-field" style="display:none"><span>Sign-in code</span>
+        <input id="unlock-totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"/>
+      </label>
+      <p class="field-err" id="unlock-err" style="display:none"></p>
+      <button class="primary block" id="btn-unlock">Unlock</button>
+      <button class="ghost block" id="btn-unlock-signout" style="margin-top:10px">Use a different account</button>
+    </div>
+  </section>
+
   <!-- PHRASE REVEAL (once) -->
   <section id="view-phrase" class="hidden">
     <h2 class="page-title">Save your recovery phrase</h2>
@@ -602,6 +619,32 @@ def account_page() -> str:
         <button class="ghost xs" id="btn-copy-ref">""" + _ic("copy") + """<span>Copy</span></button>
       </div>
       <p class="ref-stat" id="ref-stat"></p>
+    </div>
+
+    <div class="card" id="card-2fa">
+      <h2>Security</h2>
+      <p class="sub">Optional, anonymous, on this device only. No email, phone or SMS, ever. These protect the key stored in this browser.</p>
+      <div class="kv"><span class="k">Key encryption</span><span class="v"><span class="pill" id="sec-enc-pill"></span></span></div>
+      <div class="row" id="sec-enc-actions" style="margin-top:8px"></div>
+      <div id="sec-pass-panel" class="sec-panel" style="display:none">
+        <label class="field"><span id="sec-pass-label">New passphrase</span>
+          <input id="sec-pass1" type="password" autocomplete="new-password" spellcheck="false"/></label>
+        <label class="field"><span>Confirm passphrase</span>
+          <input id="sec-pass2" type="password" autocomplete="new-password" spellcheck="false"/></label>
+        <p class="sub" style="margin:0 0 10px">If you lose this passphrase, only your 24-word recovery phrase can restore the account. There is no reset, by design.</p>
+        <div class="row"><button class="ghost" id="sec-pass-cancel">Cancel</button><button class="primary" id="sec-pass-save">Save passphrase</button></div>
+      </div>
+      <hr class="sec-hr"/>
+      <div class="kv"><span class="k">Sign-in code (TOTP)</span><span class="v"><span class="pill" id="sec-totp-pill"></span></span></div>
+      <div class="row" id="sec-totp-actions" style="margin-top:8px"></div>
+      <div id="sec-totp-panel" class="sec-panel" style="display:none">
+        <p class="sub" style="margin-top:0">Add this key to an authenticator app (Aegis, 1Password, Google Authenticator), then enter the current code to confirm. Generated and checked only on this device.</p>
+        <div class="ref-row"><code class="ref-code mono" id="sec-totp-secret" style="font-size:13px;letter-spacing:1px"></code><button class="ghost xs" id="sec-totp-copy">""" + _ic("copy") + """<span>Copy</span></button></div>
+        <p class="sub" style="margin:8px 0 10px">Or open: <a id="sec-totp-uri" href="#" class="mono" style="word-break:break-all;font-size:11.5px"></a></p>
+        <label class="field"><span>Current 6-digit code</span>
+          <input id="sec-totp-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456"/></label>
+        <div class="row"><button class="ghost" id="sec-totp-cancel">Cancel</button><button class="primary" id="sec-totp-enable">Enable sign-in code</button></div>
+      </div>
     </div>
 
     <div class="row">

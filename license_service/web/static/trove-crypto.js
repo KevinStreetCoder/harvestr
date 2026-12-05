@@ -161,8 +161,106 @@
     return { status: res.status, ok: res.ok, json };
   }
 
+  // ── Anonymous local 2nd factor (spec §6.2) ─────────────────────────────
+  // Everything here is on-device and third-party-free: a passphrase encrypts
+  // the stored key (PBKDF2-SHA256 -> AES-GCM via WebCrypto), and an optional
+  // self-provisioned TOTP (HMAC-SHA1) adds a sign-in code. No email/phone/SMS,
+  // nothing sent anywhere. Losing the passphrase loses the key unless the
+  // 24-word recovery phrase is kept (that is the only reset, by design).
+  function b64uDecode(b64) {
+    const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+    const bin = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  const PBKDF2_ITER = 210000;
+  async function _deriveKey(passphrase, salt) {
+    const base = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: PBKDF2_ITER, hash: "SHA-256" },
+      base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+    );
+  }
+  async function encryptRecord(obj, passphrase) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await _deriveKey(passphrase, salt);
+    const pt = enc.encode(JSON.stringify(obj));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, pt));
+    return { v: 1, enc: true, kdf: "PBKDF2-SHA256", iter: PBKDF2_ITER,
+             salt: b64u(salt), iv: b64u(iv), ct: b64u(ct) };
+  }
+  async function decryptRecord(vault, passphrase) {
+    const salt = b64uDecode(vault.salt), iv = b64uDecode(vault.iv), ct = b64uDecode(vault.ct);
+    const key = await _deriveKey(passphrase, salt);
+    let pt;
+    try {
+      pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+    } catch (_) {
+      throw new Error("Wrong passphrase");
+    }
+    return JSON.parse(new TextDecoder().decode(pt));
+  }
+
+  // RFC 4648 base32 (no padding needed for our fixed-length secrets).
+  const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  function base32Encode(bytes) {
+    let bits = 0, val = 0, out = "";
+    for (const b of bytes) {
+      val = (val << 8) | b; bits += 8;
+      while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; }
+    }
+    if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+    return out;
+  }
+  function base32Decode(s) {
+    s = (s || "").toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
+    let bits = 0, val = 0; const out = [];
+    for (const c of s) {
+      const idx = B32.indexOf(c);
+      if (idx < 0) throw new Error("Invalid code secret");
+      val = (val << 5) | idx; bits += 5;
+      if (bits >= 8) { out.push((val >>> (bits - 8)) & 0xff); bits -= 8; }
+    }
+    return new Uint8Array(out);
+  }
+  function randomTotpSecret() {
+    return base32Encode(crypto.getRandomValues(new Uint8Array(20)));  // 160-bit
+  }
+  async function _totpAt(secretB32, counter) {
+    const keyBytes = base32Decode(secretB32);
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const msg = new Uint8Array(8);
+    for (let i = 7; i >= 0; i--) { msg[i] = counter & 0xff; counter = Math.floor(counter / 256); }
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+    const off = mac[mac.length - 1] & 0x0f;
+    const bin = ((mac[off] & 0x7f) << 24) | (mac[off + 1] << 16) | (mac[off + 2] << 8) | mac[off + 3];
+    return String(bin % 1000000).padStart(6, "0");
+  }
+  async function totpNow(secretB32) {
+    return _totpAt(secretB32, Math.floor(Date.now() / 1000 / 30));
+  }
+  async function totpVerify(secretB32, code, window) {
+    code = (code || "").replace(/\s+/g, "");
+    if (!/^\d{6}$/.test(code)) return false;
+    const w = window == null ? 1 : window;
+    const t = Math.floor(Date.now() / 1000 / 30);
+    for (let d = -w; d <= w; d++) {
+      if (await _totpAt(secretB32, t + d) === code) return true;
+    }
+    return false;
+  }
+  function totpUri(secretB32, label, issuer) {
+    const l = encodeURIComponent((issuer || "Trove") + ":" + (label || "account"));
+    return "otpauth://totp/" + l + "?secret=" + secretB32 +
+           "&issuer=" + encodeURIComponent(issuer || "Trove") + "&algorithm=SHA1&digits=6&period=30";
+  }
+
   window.TroveCrypto = {
     generateAccount, accountFromPhrase, accountFromEntropyB64,
     request, signHeaders, b64u, toHex,
+    // 2FA / at-rest encryption (all local)
+    encryptRecord, decryptRecord, randomTotpSecret, totpNow, totpVerify, totpUri,
   };
 })();

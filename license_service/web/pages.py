@@ -600,8 +600,8 @@ def upgrade_page() -> str:
         <li>{check}Crypto, self-hosted and non-custodial</li>
         <li>{check}Cancel any time, nothing auto-charges</li>
       </ul>
-      <button class="primary block" data-plan="monthly" disabled aria-disabled="true">Crypto checkout coming soon</button>
-      <p class="plan-foot">{_ic("clock", "", "2.2")} Payments are not live yet.</p>
+      <button class="primary block" id="btn-subscribe" data-plan="monthly" disabled aria-disabled="true">Crypto checkout coming soon</button>
+      <p class="plan-foot" id="subscribe-foot">{_ic("clock", "", "2.2")} Payments are not live yet.</p>
     </div>
   </div>
 
@@ -648,8 +648,44 @@ def upgrade_page() -> str:
     <button class="primary block" onclick="document.getElementById('stub-modal').classList.remove('show')">Got it</button>
   </div>
 </div>
+
+<!-- Crypto checkout modal (shown only when live payments are enabled). The
+     whole flow is account-tied and signed; in mock mode a local "simulate
+     payment" fires the signed webhook so the path is testable with no funds. -->
+<div class="modal-backdrop" id="checkout-modal">
+  <div class="modal-card">
+    <div class="head">
+      <span class="ic-wrap">{_ic("coin")}</span>
+      <h3 id="checkout-title">Crypto checkout</h3>
+      <button class="xs ghost" onclick="document.getElementById('checkout-modal').classList.remove('show')" aria-label="Close">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="checkout-body">
+      <p style="color:var(--text-2);font-size:13.5px;margin:0 0 14px" id="checkout-desc">
+        Your anonymous license, upgraded. Pay the invoice below in crypto to unlock unlimited recording.
+      </p>
+      <div class="card" style="background:var(--bg);margin:0 0 14px">
+        <div class="row between"><span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Plan</span><span id="checkout-plan" class="mono">Monthly</span></div>
+        <div class="row between" style="margin-top:8px"><span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Amount</span><span id="checkout-amount" class="mono"></span></div>
+        <div class="row between" style="margin-top:8px"><span class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.6px">Invoice</span><span id="checkout-invoice" class="mono" style="font-size:11.5px"></span></div>
+      </div>
+      <div class="callout info" id="checkout-note" style="margin:0 0 14px">
+        {_ic("info")}
+        <div id="checkout-note-text">A self-hosted, non-custodial BTCPay invoice. We never hold funds or see who you are.</div>
+      </div>
+      <a class="btn ghost block" id="checkout-open" href="#" target="_blank" rel="noopener" style="display:none;margin-bottom:10px">{_ic("external")} Open crypto checkout</a>
+      <button class="primary block" id="checkout-mock-pay" style="display:none">{_ic("check")} Simulate payment (mock)</button>
+      <div id="checkout-status" style="margin-top:12px"></div>
+    </div>
+  </div>
+</div>
 """
-    scripts = f'<script src="{_sv("/static/trove-upgrade.js")}"></script>'
+    scripts = (
+        f'<script src="{_sv("/static/tweetnacl.min.js")}"></script>'
+        f'<script src="{_sv("/static/trove-crypto.js")}"></script>'
+        f'<script src="{_sv("/static/trove-upgrade.js")}"></script>'
+    )
     return _shell(title=f"{BRAND_NAME} pricing", body=body, active="upgrade", scripts=scripts)
 
 

@@ -2155,6 +2155,74 @@ INDEX_HTML = r"""
   #upgrade-modal .modal-card { position: relative; }
   .upgrade-x { position: absolute; top: 10px; right: 10px; }
 
+  /* My-account / usage panel (local, reads /api/trove/status only). */
+  .modal-card.acct-card { position: relative; width: min(520px, 94vw); padding: 0; }
+  .acct-card .acct-x { position: absolute; top: 12px; right: 12px; z-index: 1; }
+  .acct-head { display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
+  .acct-head .icon-wrap {
+    width: 38px; height: 38px; flex: 0 0 auto; border-radius: var(--r-md);
+    display: flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent);
+  }
+  .acct-head .icon-wrap svg { width: 20px; height: 20px; }
+  .acct-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
+  .acct-head .sub { margin: 2px 0 0; font-size: 12px; color: var(--text-3); }
+  .acct-body { padding: 16px 20px 6px; }
+  .acct-hero { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .acct-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px;
+    border-radius: var(--r-pill); font-size: 12px; font-weight: 700;
+    background: var(--bg-3); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .acct-badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: 0 0 auto; }
+  .acct-badge.is-paid  { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, var(--border)); }
+  .acct-badge.is-paid  .dot { background: var(--good); box-shadow: 0 0 8px color-mix(in srgb, var(--good) 50%, transparent); }
+  .acct-badge.is-free  { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+  .acct-badge.is-free  .dot { background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
+  .acct-badge.is-error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); }
+  .acct-badge.is-error .dot { background: var(--bad); }
+  .acct-idwrap { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+  .acct-id { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+  .acct-usage {
+    margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border);
+    border-radius: var(--r-md); background: var(--bg-2);
+  }
+  .acct-usage[hidden] { display: none; }
+  .acct-usage.is-exhausted { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: color-mix(in srgb, var(--bad) 7%, var(--bg-2)); }
+  .acct-usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .acct-usage-top .lbl { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .acct-usage-top .cnt { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--accent); }
+  .acct-usage.is-exhausted .acct-usage-top .cnt { color: var(--bad); }
+  .acct-meter { height: 6px; border-radius: var(--r-pill); background: var(--bg-3); overflow: hidden; margin: 7px 0 6px; }
+  .acct-meter-fill { height: 100%; width: 0; background: var(--accent); border-radius: var(--r-pill); transition: width var(--dur) var(--ease); }
+  .acct-usage.is-exhausted .acct-meter-fill { background: var(--bad); }
+  .acct-usage-sub { font-size: 11.5px; color: var(--text-3); }
+  .acct-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .acct-tile { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); min-width: 0; }
+  .acct-tile .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-3); }
+  .acct-tile .v { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 3px; overflow-wrap: anywhere; }
+  .acct-tile .v.mono { font-family: var(--font-mono); font-size: 12.5px; }
+  .acct-sec-title { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-3); margin: 0 0 6px; }
+  .acct-log { list-style: none; margin: 0 0 14px; padding: 0; max-height: 132px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
+  .acct-log li { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; font-size: 12px; border-bottom: 1px solid var(--border); }
+  .acct-log li:last-child { border-bottom: none; }
+  .acct-log li .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; background: var(--text-3); align-self: center; }
+  .acct-log li.ev-good .dot { background: var(--good); }
+  .acct-log li.ev-warn .dot { background: var(--warn); }
+  .acct-log li.ev-bad .dot { background: var(--bad); }
+  .acct-log li .txt { flex: 1 1 auto; color: var(--text-2); min-width: 0; }
+  .acct-log li .when { flex: 0 0 auto; color: var(--text-3); font-family: var(--font-mono); font-size: 11px; }
+  .acct-log li.muted { color: var(--text-3); justify-content: center; }
+  .acct-privacy {
+    margin: 0 0 4px; padding: 10px 12px; font-size: 11.5px; line-height: 1.5; color: var(--text-3);
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--r-md);
+  }
+  .acct-privacy strong { color: var(--text-2); font-weight: 600; }
+  .acct-actions { display: flex; align-items: center; gap: 8px; padding: 12px 20px 18px; flex-wrap: wrap; }
+  .acct-actions .spacer { flex: 1 1 auto; }
+  @media (max-width: 480px) { .acct-grid { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .acct-meter-fill { transition: none; } }
+
   /* Disk / Storage */
   .drive-bar {
     display: flex; height: 22px; border-radius: 6px; overflow: hidden;
@@ -2358,7 +2426,7 @@ INDEX_HTML = r"""
 
   <a class="trove-acct" id="trove-acct" href="http://127.0.0.1:8900/account"
      target="_blank" rel="noopener" data-tip="Your Trove account, tier and quota"
-     aria-label="Your Trove account" hidden>
+     aria-label="Your Trove account" onclick="openAccountModal(event)" hidden>
     <span class="trove-acct-dot" id="trove-acct-dot" aria-hidden="true"></span>
     <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
     <span class="trove-acct-tier" id="trove-acct-tier">Account</span>
@@ -3110,6 +3178,59 @@ INDEX_HTML = r"""
         <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
         See upgrade options
       </a>
+    </div>
+  </div>
+</div>
+
+<!-- My account / usage panel (local; reads /api/trove/status only). -->
+<div class="modal-backdrop" id="account-modal" onclick="closeAccountModal(event)"
+     role="dialog" aria-modal="true" aria-labelledby="am-title">
+  <div class="modal-card acct-card" onclick="event.stopPropagation()">
+    <button class="xs ghost acct-x" onclick="closeAccountModal()" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div class="acct-head">
+      <div class="icon-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+      </div>
+      <div>
+        <h3 id="am-title">My account</h3>
+        <p class="sub">Anonymous, stored on this device</p>
+      </div>
+    </div>
+    <div class="acct-body">
+      <div class="acct-hero">
+        <span class="acct-badge" id="am-badge"><span class="dot"></span><span id="am-badge-label">Account</span></span>
+        <span class="acct-idwrap"><span class="acct-id" id="am-id"></span></span>
+      </div>
+      <div class="acct-usage" id="am-usage" hidden>
+        <div class="acct-usage-top">
+          <span class="lbl">Free sessions this window</span>
+          <span class="cnt" id="am-usage-cnt"></span>
+        </div>
+        <div class="acct-meter"><div class="acct-meter-fill" id="am-usage-fill"></div></div>
+        <div class="acct-usage-sub" id="am-usage-sub"></div>
+      </div>
+      <div class="acct-grid" id="am-grid"></div>
+      <div class="acct-sec-title">Recent activity</div>
+      <ul class="acct-log" id="am-activity"><li class="muted">No activity yet</li></ul>
+      <p class="acct-privacy">
+        <strong>No personal data.</strong> Your Trove account is an anonymous key pair
+        held on this computer, no name, email or payment identity. Usage counts are
+        kept as timestamps only. The recovery phrase and full id never leave this device.
+      </p>
+    </div>
+    <div class="acct-actions">
+      <button class="ghost xs" onclick="openAccountModal()" data-tip="Re-check with the account service">
+        <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        Refresh
+      </button>
+      <span class="spacer"></span>
+      <a class="ghost xs" id="am-web" href="http://127.0.0.1:8900/account" target="_blank" rel="noopener">
+        <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        Open on the web
+      </a>
+      <button class="primary xs" onclick="closeAccountModal()">Done</button>
     </div>
   </div>
 </div>
@@ -6386,7 +6507,7 @@ document.addEventListener('keydown', (e) => {
     // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
-    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal'].forEach(id => {
+    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal','account-modal'].forEach(id => {
       const m = document.getElementById(id);
       if (m && m.classList.contains('show')) m.classList.remove('show');
     });
@@ -6435,8 +6556,161 @@ async function refreshTroveAcct() {
   if (idEl) idEl.textContent = s && s.account_masked ? s.account_masked : '';
   el.setAttribute('data-tip', tip);
   el.hidden = false;
+  _troveStatus = s;
+  _troveTrackActivity(s);
+  const am = document.getElementById('account-modal');
+  if (am && am.classList.contains('show')) renderAccountModal(s);
   renderTroveQuota(s);
   maybeUpgradePrompt(s);
+}
+
+// Latest UI-safe status snapshot (from /api/trove/status), shared with the
+// account panel so it renders without a second request.
+let _troveStatus = null;
+
+// Local, on-device activity log (no server calls, no PII). We only record
+// meaningful transitions between polls so the panel shows a real history.
+const _TROVE_ACT_KEY = 'trove-activity-v1';
+let _amPrev = null;  // previous snapshot; null until the first poll (seeds silently)
+function _troveActivityLoad() {
+  try { return JSON.parse(localStorage.getItem(_TROVE_ACT_KEY) || '[]'); }
+  catch (_) { return []; }
+}
+function _troveActivityPush(kind, msg) {
+  const log = _troveActivityLoad();
+  log.unshift({ t: Date.now(), kind: kind, msg: msg });
+  try { localStorage.setItem(_TROVE_ACT_KEY, JSON.stringify(log.slice(0, 40))); } catch (_) {}
+}
+function _troveTrackActivity(s) {
+  if (!s) return;
+  const prev = _amPrev;
+  _amPrev = s;
+  if (prev === null) return;  // first observation seeds the baseline, logs nothing
+  const online = s.available !== false && s.connected;
+  const wasOnline = prev.available !== false && prev.connected;
+  if (online && !wasOnline) _troveActivityPush('good', 'Connected to the account service');
+  else if (!online && wasOnline) _troveActivityPush('bad', 'Lost the account connection');
+  if (!!s.paid && !prev.paid) _troveActivityPush('good', 'Account upgraded to Paid');
+  else if (!s.paid && !!prev.paid) _troveActivityPush('warn', 'Reverted to the Free tier');
+  if (!!s.recording_session_active && !prev.recording_session_active) _troveActivityPush('good', 'Recording session started');
+  else if (!s.recording_session_active && !!prev.recording_session_active) _troveActivityPush('', 'Recording session ended');
+  if (s.last_stop_at && s.last_stop_at > (prev.last_stop_at || 0)) _troveActivityPush('warn', 'Session reached the 1 hour cap');
+  if (s.last_denied_at && s.last_denied_at > (prev.last_denied_at || 0)) _troveActivityPush('bad', 'Free pass limit reached');
+}
+
+// Relative "x ago" for a unix-seconds timestamp.
+function _fmtAgo(epochSecs) {
+  if (!epochSecs) return null;
+  const secs = Math.floor(Date.now() / 1000 - epochSecs);
+  if (secs < 0) return 'just now';
+  if (secs < 45) return 'just now';
+  if (secs < 90) return 'a minute ago';
+  const m = Math.round(secs / 60);
+  if (m < 60) return m + ' min ago';
+  const h = Math.round(m / 60);
+  if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+  const d = Math.round(h / 24);
+  if (d < 7) return d + (d === 1 ? ' day ago' : ' days ago');
+  try { return new Date(epochSecs * 1000).toLocaleDateString(); } catch (_) { return d + ' days ago'; }
+}
+function _fmtDate(epochSecs) {
+  if (!epochSecs) return null;
+  try { return new Date(epochSecs * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); }
+  catch (_) { return null; }
+}
+
+// Open the local "My account" panel. Called from the header chip (which keeps
+// its external href for middle-click / new-tab) and from its own Refresh button.
+function openAccountModal(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const m = document.getElementById('account-modal');
+  if (!m) return;
+  m.classList.add('show');
+  if (_troveStatus) renderAccountModal(_troveStatus);
+  refreshTroveAcct();  // pull a fresh snapshot; re-renders the panel while open
+}
+function closeAccountModal(event) {
+  if (event && event.target && event.target.id !== 'account-modal') return;
+  const m = document.getElementById('account-modal');
+  if (m) m.classList.remove('show');
+}
+function renderAccountModal(s) {
+  s = s || { available: false, connected: false };
+  const online = s.available !== false && s.connected;
+  const badge = document.getElementById('am-badge');
+  const badgeLbl = document.getElementById('am-badge-label');
+  badge.classList.remove('is-paid', 'is-free', 'is-error');
+  if (!online) { badge.classList.add('is-error'); badgeLbl.textContent = 'Offline'; }
+  else if (s.paid) { badge.classList.add('is-paid'); badgeLbl.textContent = 'Paid'; }
+  else { badge.classList.add('is-free'); badgeLbl.textContent = 'Free'; }
+  document.getElementById('am-id').textContent = s.account_masked || 'account unavailable';
+
+  // Free-tier usage meter (hidden for paid / offline).
+  const usage = document.getElementById('am-usage');
+  const isFree = online && !s.paid;
+  if (isFree) {
+    const limit = (s.free_limit != null) ? s.free_limit : 5;
+    const remaining = (s.free_remaining != null) ? s.free_remaining : limit;
+    const used = Math.max(0, limit - remaining);
+    const exhausted = remaining <= 0;
+    usage.classList.toggle('is-exhausted', exhausted);
+    document.getElementById('am-usage-cnt').textContent = used + ' of ' + limit + ' used';
+    document.getElementById('am-usage-fill').style.width = (limit > 0 ? (remaining / limit) * 100 : 0) + '%';
+    let sub;
+    if (s.window_reset_at) {
+      const left = _fmtResetIn(s.window_reset_at - Math.floor(Date.now() / 1000));
+      sub = exhausted
+        ? (left ? 'A slot frees up in ' + left : 'A slot frees up soon')
+        : (left ? 'The rolling 24 hour window resets in ' + left : 'Rolling 24 hour window');
+    } else { sub = 'Rolling 24 hour window'; }
+    document.getElementById('am-usage-sub').textContent = sub;
+    usage.hidden = false;
+  } else {
+    usage.hidden = true;
+  }
+
+  // Detail tiles.
+  const capTxt = s.paid ? 'No limit' : (s.max_session_seconds
+    ? (s.max_session_seconds >= 3600 ? '1 hour' : Math.round(s.max_session_seconds / 60) + ' min') : '1 hour');
+  const tiles = [];
+  if (s.paid) {
+    tiles.push({ k: 'Plan', v: 'Unlimited recording' });
+    const through = _fmtDate(s.paid_expiry);
+    if (through) tiles.push({ k: 'Paid through', v: through });
+  }
+  tiles.push({ k: 'Last connected', v: _fmtAgo(s.last_connect_at) || 'not yet' });
+  tiles.push({ k: 'Session cap', v: capTxt });
+  tiles.push({ k: 'This device', v: s.fingerprint_masked || 'unknown', mono: true });
+  tiles.push({ k: 'Enforcement', v: s.enforce ? 'Enforced' : 'Advisory only' });
+  if (!online && s.last_error) tiles.push({ k: 'Status', v: String(s.last_error).slice(0, 80) });
+  const grid = document.getElementById('am-grid');
+  grid.innerHTML = tiles.map(function (t) {
+    return '<div class="acct-tile"><div class="k"></div><div class="v' + (t.mono ? ' mono' : '') + '"></div></div>';
+  }).join('');
+  // Fill with textContent so no field can inject markup.
+  Array.prototype.forEach.call(grid.children, function (cell, i) {
+    cell.querySelector('.k').textContent = tiles[i].k;
+    cell.querySelector('.v').textContent = tiles[i].v;
+  });
+
+  // Activity log.
+  const log = _troveActivityLoad();
+  const ul = document.getElementById('am-activity');
+  if (!log.length) {
+    ul.innerHTML = '<li class="muted">No activity yet</li>';
+  } else {
+    ul.innerHTML = '';
+    log.forEach(function (e) {
+      const li = document.createElement('li');
+      if (e.kind) li.className = 'ev-' + e.kind;
+      const dot = document.createElement('span'); dot.className = 'dot';
+      const txt = document.createElement('span'); txt.className = 'txt'; txt.textContent = e.msg;
+      const when = document.createElement('span'); when.className = 'when';
+      when.textContent = _fmtAgo(Math.floor(e.t / 1000)) || 'just now';
+      li.appendChild(dot); li.appendChild(txt); li.appendChild(when);
+      ul.appendChild(li);
+    });
+  }
 }
 
 // Format a seconds-until duration as "Hh Mm" / "Mm" / "under a minute".

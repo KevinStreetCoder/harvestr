@@ -404,6 +404,20 @@ def create_app(
         )
         return 200, {"ok": True, "granted": True, **grant}
 
+    @app.get("/version")
+    async def version():
+        """Public: the latest published app version + optional download URL.
+
+        Single source of truth for the client update check (spec §11 auto-update).
+        The recorder compares its own build version against this and surfaces a
+        non-blocking "update available" notice; there is no silent auto-install.
+        """
+        return {
+            "version": pages.APP_VERSION,
+            "download_url": pages.DOWNLOAD_URL or None,
+            "name": pages.BRAND_NAME,
+        }
+
     @app.get("/pay/config")
     async def pay_config():
         """Public: whether live checkout is on, and the plan price. Drives the

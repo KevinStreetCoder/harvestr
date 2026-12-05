@@ -1991,6 +1991,7 @@ INDEX_HTML = r"""
     text-decoration: none; white-space: nowrap; flex: 0 0 auto;
     transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
   }
+  .trove-acct[hidden] { display: none; }
   .trove-acct:hover { color: var(--text); border-color: var(--border-2); }
   .trove-acct .ic { width: 14px; height: 14px; opacity: .8; }
   .trove-acct-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--text-3); }
@@ -2000,6 +2001,38 @@ INDEX_HTML = r"""
   .trove-acct-tier { font-weight: 600; color: var(--text); }
   .trove-acct-id { color: var(--text-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: -.2px; }
   @media (max-width: 720px) { .trove-acct-id { display: none; } }
+
+  /* Free-tier quota meter (Live area). Flat, 1px border, no gradients. */
+  .trove-quota {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border);
+    border-radius: var(--r-md); background: var(--bg-2);
+  }
+  .trove-quota[hidden] { display: none; }
+  .trove-quota.is-exhausted { border-color: color-mix(in srgb, var(--bad) 45%, var(--border)); background: color-mix(in srgb, var(--bad) 7%, var(--bg-2)); }
+  .tq-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
+  .tq-ic { width: 26px; height: 26px; flex: 0 0 auto; color: var(--accent); }
+  .trove-quota.is-exhausted .tq-ic { color: var(--bad); }
+  .tq-body { min-width: 0; flex: 1 1 auto; }
+  .tq-title { font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: baseline; gap: 7px; }
+  .tq-count { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--accent); }
+  .trove-quota.is-exhausted .tq-count { color: var(--bad); }
+  .tq-meter { height: 6px; border-radius: var(--r-pill); background: var(--bg-3); overflow: hidden; margin: 6px 0 5px; max-width: 320px; }
+  .tq-fill { height: 100%; width: 0; background: var(--accent); border-radius: var(--r-pill); transition: width var(--dur) var(--ease); }
+  .trove-quota.is-exhausted .tq-fill { background: var(--bad); }
+  .tq-sub { font-size: 11.5px; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .tq-cap::before { content: ""; }
+  .tq-upgrade { flex: 0 0 auto; }
+  @media (max-width: 560px) {
+    .trove-quota { flex-wrap: wrap; }
+    .tq-upgrade { width: 100%; justify-content: center; }
+    .tq-meter { max-width: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .tq-fill { transition: none; } }
+
+  /* Upgrade prompt modal close affordance (reuses .modal-card .dialog). */
+  #upgrade-modal .modal-card { position: relative; }
+  .upgrade-x { position: absolute; top: 10px; right: 10px; }
 
   /* Disk / Storage */
   .drive-bar {
@@ -2579,6 +2612,24 @@ INDEX_HTML = r"""
       <span class="hp-dot"></span><span id="live-health-text">System healthy</span>
       <span id="live-uptime" class="hp-uptime"></span>
     </div>
+
+    <!-- Free-tier quota meter. Populated and shown only for FREE accounts by
+         refreshTroveAcct(); hidden for paid and when the link is offline. -->
+    <div id="trove-quota" class="trove-quota" hidden>
+      <div class="tq-left">
+        <svg class="tq-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 7 12 12 15 14"/></svg>
+        <div class="tq-body">
+          <div class="tq-title">Free pass <span class="tq-count" id="tq-count"></span></div>
+          <div class="tq-meter" role="progressbar" aria-label="Free sessions remaining"><div class="tq-fill" id="tq-fill"></div></div>
+          <div class="tq-sub"><span id="tq-reset"></span><span class="tq-cap" id="tq-cap"></span></div>
+        </div>
+      </div>
+      <a class="btn primary xs tq-upgrade" id="tq-upgrade" href="http://127.0.0.1:8900/upgrade" target="_blank" rel="noopener">
+        <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        Upgrade
+      </a>
+    </div>
+
     <!-- Live stats strip -->
     <div class="stats">
       <div class="stat-box" data-tip="Performers being monitored for live recording" data-tip-pos="bottom"><div class="value" id="live-stat-total">…</div><div class="label">Models tracked</div>
@@ -2902,6 +2953,32 @@ INDEX_HTML = r"""
     <div class="dialog-actions">
       <button class="ghost" onclick="dialogCancel()" id="dialog-cancel-btn">Cancel</button>
       <button class="primary" onclick="dialogConfirm()" id="dialog-ok-btn">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- Graceful upgrade prompt: shown (non-blocking) when a free account's quota
+     is exhausted or the 1h cap fires. Recording is never blocked by this modal;
+     it only informs and links to the upgrade page. -->
+<div class="modal-backdrop" id="upgrade-modal" onclick="closeUpgrade(event)"
+     role="alertdialog" aria-modal="true" aria-labelledby="upgrade-title">
+  <div class="modal-card dialog" onclick="event.stopPropagation()">
+    <button class="xs ghost upgrade-x" onclick="closeUpgrade()" aria-label="Dismiss">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div class="dialog-head">
+      <div class="icon-wrap">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <h3 id="upgrade-title">Free pass limit reached</h3>
+      <p class="msg" id="upgrade-msg"></p>
+    </div>
+    <div class="dialog-actions">
+      <button class="ghost" onclick="closeUpgrade()">Maybe later</button>
+      <a class="btn primary" id="upgrade-link" href="http://127.0.0.1:8900/upgrade" target="_blank" rel="noopener" onclick="closeUpgrade()">
+        <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        See upgrade options
+      </a>
     </div>
   </div>
 </div>
@@ -6132,7 +6209,7 @@ document.addEventListener('keydown', (e) => {
     // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
-    ['palette-modal','bulkadd-modal','preview-modal'].forEach(id => {
+    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal'].forEach(id => {
       const m = document.getElementById(id);
       if (m && m.classList.contains('show')) m.classList.remove('show');
     });
@@ -6181,6 +6258,97 @@ async function refreshTroveAcct() {
   if (idEl) idEl.textContent = s && s.account_masked ? s.account_masked : '';
   el.setAttribute('data-tip', tip);
   el.hidden = false;
+  renderTroveQuota(s);
+  maybeUpgradePrompt(s);
+}
+
+// Format a seconds-until duration as "Hh Mm" / "Mm" / "under a minute".
+function _fmtResetIn(secs) {
+  if (secs == null || secs <= 0) return null;
+  const m = Math.round(secs / 60);
+  if (m < 1) return 'under a minute';
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h > 0) return h + 'h ' + mm + 'm';
+  return mm + 'm';
+}
+
+// Free-tier quota meter in the Live area. Shown only for connected FREE accounts.
+function renderTroveQuota(s) {
+  const box = document.getElementById('trove-quota');
+  if (!box) return;
+  const isFree = s && s.available !== false && s.connected && !s.paid;
+  if (!isFree) { box.hidden = true; box.classList.remove('is-exhausted'); return; }
+  const limit = (s.free_limit != null) ? s.free_limit : 5;
+  const remaining = (s.free_remaining != null) ? s.free_remaining : limit;
+  const used = Math.max(0, limit - remaining);
+  const exhausted = remaining <= 0;
+  box.classList.toggle('is-exhausted', exhausted);
+
+  const countEl = document.getElementById('tq-count');
+  if (countEl) countEl.textContent = remaining + ' of ' + limit + ' left';
+  const fill = document.getElementById('tq-fill');
+  if (fill) fill.style.width = (limit > 0 ? (remaining / limit) * 100 : 0) + '%';
+
+  const resetEl = document.getElementById('tq-reset');
+  if (resetEl) {
+    if (exhausted && s.window_reset_at) {
+      const left = _fmtResetIn(s.window_reset_at - Math.floor(Date.now() / 1000));
+      resetEl.textContent = left ? 'A slot frees up in ' + left : 'A slot frees up soon';
+    } else if (s.window_reset_at) {
+      const left = _fmtResetIn(s.window_reset_at - Math.floor(Date.now() / 1000));
+      resetEl.textContent = left ? 'Window resets in ' + left : '';
+    } else { resetEl.textContent = ''; }
+  }
+  const capEl = document.getElementById('tq-cap');
+  if (capEl) {
+    const capMin = s.max_session_seconds ? Math.round(s.max_session_seconds / 60) : 60;
+    capEl.textContent = (capMin >= 60 ? '1h' : capMin + 'm') + ' cap per session';
+  }
+  box.hidden = false;
+}
+
+// Graceful, non-blocking upgrade prompt. Fires once when the free quota is
+// exhausted, and again on a fresh server denial or 1h-cap stop event.
+let _troveLastDeniedAt = 0, _troveLastStopAt = 0, _troveExhaustedShown = false;
+function maybeUpgradePrompt(s) {
+  if (!s || s.paid || s.available === false || !s.connected) { _troveExhaustedShown = false; return; }
+  if (s.last_stop_at && s.last_stop_at > _troveLastStopAt) {
+    _troveLastStopAt = s.last_stop_at;
+    openUpgrade('cap');
+    return;
+  }
+  if (s.last_denied_at && s.last_denied_at > _troveLastDeniedAt) {
+    _troveLastDeniedAt = s.last_denied_at;
+    openUpgrade('exhausted');
+    return;
+  }
+  const remaining = (s.free_remaining != null) ? s.free_remaining : 1;
+  if (remaining <= 0) {
+    if (!_troveExhaustedShown) { _troveExhaustedShown = true; openUpgrade('exhausted'); }
+  } else {
+    _troveExhaustedShown = false;
+  }
+}
+function openUpgrade(kind) {
+  const m = document.getElementById('upgrade-modal');
+  if (!m || m.classList.contains('show')) return;
+  const title = document.getElementById('upgrade-title');
+  const msg = document.getElementById('upgrade-msg');
+  if (kind === 'cap') {
+    if (title) title.textContent = 'Session reached the 1 hour cap';
+    if (msg) msg.textContent = 'Free pass sessions are capped at one hour each. Recording was handed back to you and keeps running where it can. Upgrade for unlimited, uncapped sessions.';
+  } else {
+    if (title) title.textContent = 'Free pass limit reached';
+    if (msg) msg.textContent = 'You have used all your free recording sessions for this 24 hour window. A slot frees up as the window rolls, or you can upgrade for unlimited recording.';
+  }
+  m.classList.add('show');
+}
+function closeUpgrade(event) {
+  // Backdrop click closes; clicks inside the card stopPropagation, so they
+  // never reach here. Button/link onclicks call closeUpgrade() with no event.
+  if (event && event.target && event.target.id !== 'upgrade-modal') return;
+  const m = document.getElementById('upgrade-modal');
+  if (m) m.classList.remove('show');
 }
 
 // ── Initial load + polling ───────────────────────────────────────────────
@@ -6354,6 +6522,32 @@ def api_trove_activate():
         import trove_link
         voucher = (request.get_json(silent=True) or {}).get("voucher")
         return jsonify(trove_link.get_link().activate(voucher=voucher))
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "reason": repr(exc)}), 200
+
+
+@app.route("/api/trove/session/start", methods=["POST"])
+def api_trove_session_start():
+    """Open a server-authoritative metered recording session (free-tier gate).
+
+    Returns the full decision (allowed, reason, remaining, session_id, cap). When
+    the link's enforce flag is off a server denial is reported but allowed stays
+    True so the operator is never blocked; the UI still surfaces the reason."""
+    try:
+        import trove_link
+        return jsonify(trove_link.get_link().authorize_recording())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"allowed": True, "reason": repr(exc), "enforced": False,
+                        "session_id": None}), 200
+
+
+@app.route("/api/trove/session/end", methods=["POST"])
+def api_trove_session_end():
+    """Close the active metered session (best effort)."""
+    try:
+        import trove_link
+        trove_link.get_link().end_recording()
+        return jsonify({"ok": True})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "reason": repr(exc)}), 200
 

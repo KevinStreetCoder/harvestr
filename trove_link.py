@@ -109,6 +109,14 @@ class RecorderLink:
         self._hb_stop = threading.Event()
         self._stop_callback: Optional[Callable[[str], None]] = None
 
+        # Last server-authoritative gate events, surfaced (masked) to the UI so
+        # it can show a graceful upgrade prompt. A denied start (free quota
+        # exhausted) and a cap stop (1h) are the two that matter.
+        self.last_denied_reason: Optional[str] = None
+        self.last_denied_at: Optional[float] = None
+        self.last_stop_reason: Optional[str] = None
+        self.last_stop_at: Optional[float] = None
+
         if self.available:
             self._bootstrap_account()
 
@@ -202,6 +210,10 @@ class RecorderLink:
                 "recording_session_active": self._session_id is not None,
                 "last_connect_at": self.last_connect_at,
                 "last_error": self.last_error,
+                "last_denied_reason": self.last_denied_reason,
+                "last_denied_at": self.last_denied_at,
+                "last_stop_reason": self.last_stop_reason,
+                "last_stop_at": self.last_stop_at,
             }
 
     # --- recording gate ----------------------------------------------------
@@ -229,6 +241,11 @@ class RecorderLink:
                 self._session_id = body["session_id"]
                 self._session_started_at = self._now()
                 self._start_heartbeat()
+            elif not allowed:
+                # Record the server's denial (e.g. free_quota_exhausted) so the
+                # UI can offer an upgrade. Never blocks here; the caller decides.
+                self.last_denied_reason = body.get("reason") or "denied"
+                self.last_denied_at = self._now()
         result = {
             "allowed": allowed if self.enforce else True,
             "server_allowed": allowed,
@@ -280,6 +297,8 @@ class RecorderLink:
                 with self._lock:
                     self._session_id = None
                     self._session_started_at = None
+                    self.last_stop_reason = reason
+                    self.last_stop_at = self._now()
                 if self.enforce and self._stop_callback is not None:
                     try:
                         self._stop_callback(reason)

@@ -126,6 +126,114 @@ def _gzip_json(resp):
         pass
     return resp
 
+
+# ── Optional local-UI auth (opt-in; default OFF) ─────────────────────────────
+# When TROVE_UI_AUTH=1 AND TROVE_UI_PASSPHRASE is set, the dashboard is gated
+# behind a local unlock so a stranger on the same machine or LAN cannot drive the
+# recorder. Anonymous: the passphrase is a local secret, verified on-device, no
+# third party. Fails OPEN if the passphrase is missing, so the operator can never
+# lock themselves out by setting the flag alone.
+UI_AUTH_COOKIE = "trove_ui"
+_UI_AUTH_OPEN = {"/unlock", "/lock", "/favicon.ico", "/healthz"}
+
+
+def _ui_auth_passphrase():
+    return os.environ.get("TROVE_UI_PASSPHRASE", "")
+
+
+def _ui_auth_enabled():
+    flag = (os.environ.get("TROVE_UI_AUTH", "") or "").strip().lower() in ("1", "true", "yes", "on")
+    return flag and bool(_ui_auth_passphrase())
+
+
+def _ui_secret_key():
+    import hashlib as _h
+    # Stable signing key derived from the passphrase: the unlock cookie survives
+    # restarts and is invalidated the moment the passphrase changes.
+    return _h.sha256(("trove-ui-v1:" + _ui_auth_passphrase()).encode("utf-8")).digest()
+
+
+def _ui_token():
+    import hmac as _hm, hashlib as _h
+    return "v1." + _hm.new(_ui_secret_key(), b"unlocked", _h.sha256).hexdigest()
+
+
+def _ui_token_valid(tok):
+    import hmac as _hm
+    if not tok:
+        return False
+    try:
+        return _hm.compare_digest(str(tok), _ui_token())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@app.before_request
+def _ui_auth_guard():
+    if not _ui_auth_enabled():
+        return None
+    p = request.path
+    if p in _UI_AUTH_OPEN:
+        return None
+    if _ui_token_valid(request.cookies.get(UI_AUTH_COOKIE)):
+        return None
+    # Locked. API/XHR callers get 401 JSON; a document request gets the unlock page.
+    accept = (request.headers.get("Accept") or "")
+    if p.startswith("/api/") or "application/json" in accept:
+        return jsonify({"error": "locked", "reason": "ui_auth_required"}), 401
+    return make_response(render_template_string(UNLOCK_HTML, **_brand_ctx()), 200)
+
+
+# Self-contained unlock screen (no external assets, so it renders while locked).
+UNLOCK_HTML = r"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>{{ brand }}, locked</title>
+<style>
+  :root{ --bg:#1a1815; --bg-2:#232120; --bg-3:#2e2b28; --border:#363330; --border-2:#49453f;
+    --text:#ece7de; --text-2:#aaa399; --text-3:#7a746b; --accent:#e0a33b; --accent-contrast:#2a1d07;
+    --bad:#d9534f; --r-md:9px; --r-lg:14px; --ring:color-mix(in srgb, var(--accent) 40%, transparent);
+    --font:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  *{box-sizing:border-box} html,body{margin:0;height:100%}
+  body{font:14px/1.55 var(--font);background:var(--bg);color:var(--text);
+    display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{width:100%;max-width:380px;background:var(--bg-2);border:1px solid var(--border);
+    border-radius:var(--r-lg);padding:28px 26px}
+  .logo{width:40px;height:40px;border-radius:10px;background:var(--accent);color:var(--accent-contrast);
+    display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+  .logo svg{width:22px;height:22px}
+  h1{font-size:19px;margin:0 0 4px;letter-spacing:-.3px}
+  p{color:var(--text-2);font-size:13px;margin:0 0 18px}
+  label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--text-3);margin:0 0 6px}
+  input{width:100%;padding:10px 12px;border-radius:var(--r-md);border:1px solid var(--border-2);
+    background:var(--bg);color:var(--text);font:inherit}
+  input:focus-visible{outline:none;box-shadow:0 0 0 3px var(--ring);border-color:var(--accent)}
+  button{width:100%;margin-top:14px;padding:11px 16px;border-radius:var(--r-md);border:1px solid var(--accent);
+    background:var(--accent);color:var(--accent-contrast);font:inherit;font-weight:600;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;gap:7px}
+  button:hover{filter:brightness(1.06)} button:active{transform:scale(.98)}
+  .err{color:var(--bad);font-size:12.5px;margin-top:12px;min-height:16px}
+  .foot{color:var(--text-3);font-size:11.5px;margin-top:16px;display:flex;align-items:center;gap:6px}
+</style></head>
+<body>
+  <form class="card" method="POST" action="/unlock">
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+    <h1>{{ brand }} is locked</h1>
+    <p>Enter the local passphrase to unlock this recorder on this device.</p>
+    <label for="pp">Passphrase</label>
+    <input id="pp" name="passphrase" type="password" autocomplete="current-password" autofocus required/>
+    <button type="submit">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+      Unlock
+    </button>
+    <div class="err">{{ error or "" }}</div>
+    <div class="foot">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+      Local only, no account or third party is contacted.
+    </div>
+  </form>
+</body></html>"""
+
 # ── Live recording manager (built in the BACKGROUND) ─────────────────────────
 #
 # This used to run inline at import time, which meant Flask didn't bind its
@@ -2002,6 +2110,19 @@ INDEX_HTML = r"""
   .trove-acct-id { color: var(--text-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: -.2px; }
   @media (max-width: 720px) { .trove-acct-id { display: none; } }
 
+  /* Non-blocking "update available" chip (auto-update notice). */
+  .trove-update {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: var(--r-pill); flex: 0 0 auto;
+    font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;
+    color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
+    border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+    transition: filter var(--dur) var(--ease);
+  }
+  .trove-update[hidden] { display: none; }
+  .trove-update:hover { filter: brightness(1.06); }
+  .trove-update .ic { width: 13px; height: 13px; }
+
   /* Free-tier quota meter (Live area). Flat, 1px border, no gradients. */
   .trove-quota {
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
@@ -2228,6 +2349,12 @@ INDEX_HTML = r"""
   </span>
 
   <div class="header-spacer" style="flex:1"></div>
+
+  <a class="trove-update" id="trove-update" href="http://127.0.0.1:8900/download"
+     target="_blank" rel="noopener" data-tip="A newer version is available" hidden>
+    <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    <span id="trove-update-label">Update</span>
+  </a>
 
   <a class="trove-acct" id="trove-acct" href="http://127.0.0.1:8900/account"
      target="_blank" rel="noopener" data-tip="Your Trove account, tier and quota"
@@ -2837,6 +2964,10 @@ INDEX_HTML = r"""
     <div class="lib-meta">
       <span>Recordings on local storage</span>
       <span class="lib-root" id="lib-root" data-tip="Recordings folder">…</span>
+      <button class="ghost xs" onclick="libOpenRoot()" data-tip="Open the recordings folder">
+        <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        Open folder
+      </button>
       <div class="lib-player-wrap">
         <label for="lib-player">Play with</label>
         <select id="lib-player" onchange="libSetPlayer()" aria-label="Preferred media player"></select>
@@ -4469,9 +4600,55 @@ function renderLibrary() {
         <button class="xs ghost" onclick="libReveal(${relArg})" data-tip="Show in folder" aria-label="Show in folder">
           <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         </button>
+        <button class="xs ghost" onclick="libCopyPath(${relArg})" data-tip="Copy full path" aria-label="Copy full path">
+          <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button class="xs ghost" onclick="libExport(this, ${relArg})" data-tip="Export a copy to the _exports folder" aria-label="Export a copy">
+          <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
       </td>
     </tr>`;
   }).join('');
+}
+
+function _libRootPath() {
+  return (document.getElementById('lib-root').textContent || '').replace(/\\/g, '/').replace(/\/$/, '');
+}
+
+async function libOpenRoot() {
+  const root = _libRootPath();
+  if (!root) return;
+  try {
+    const r = await apiPostOk('/api/open-folder', {path: root});
+    if (!r.ok) toast('Could not open folder: ' + (r.error || ('HTTP ' + r.status)), 'error');
+  } catch (e) { toast('Could not open folder', 'error'); }
+}
+
+async function libCopyPath(rel) {
+  const root = _libRootPath();
+  const full = (root ? root + '/' : '') + rel;
+  try {
+    await navigator.clipboard.writeText(full.replace(/\//g, '\\'));
+    toast('Path copied', 'success');
+  } catch (e) {
+    toast('Copy failed, path: ' + full, 'info');
+  }
+}
+
+async function libExport(btn, rel) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await apiPostOk('/api/library/export', {rel: rel});
+    if (r.ok) {
+      toast(r.already ? 'Already exported to _exports' : 'Exported a copy to _exports', 'success');
+    } else {
+      toast('Export failed: ' + (r.error || ('HTTP ' + r.status)), 'error');
+    }
+  } catch (e) {
+    toast('Export failed: ' + e.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function libPlay(btn, rel) {
@@ -6351,11 +6528,33 @@ function closeUpgrade(event) {
   if (m) m.classList.remove('show');
 }
 
+// Non-blocking update check: surfaces an "Update" chip when the service
+// publishes a newer version. Detect + notify only, never installs.
+async function checkForUpdate() {
+  const el = document.getElementById('trove-update');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/trove/update-check', { cache: 'no-store' });
+    const d = await r.json();
+    if (d && d.update_available) {
+      const lbl = document.getElementById('trove-update-label');
+      if (lbl) lbl.textContent = 'Update to ' + d.latest;
+      if (d.download_url) el.href = d.download_url;
+      el.setAttribute('data-tip', 'Version ' + d.latest + ' is available (you have ' + d.current + ')');
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  } catch (_) { /* silent: update check is best-effort */ }
+}
+
 // ── Initial load + polling ───────────────────────────────────────────────
 (async () => {
   buildBookmarklet();
   refreshTroveAcct();
   setInterval(refreshTroveAcct, 30000);
+  checkForUpdate();
+  setInterval(checkForUpdate, 6 * 60 * 60 * 1000);  // every 6h
   // Mark the default sort chips active so the current sort is always visible.
   try {
     document.querySelectorAll('.chip[data-sort]').forEach(el => el.classList.toggle('active', el.dataset.sort === _liveSort));
@@ -6468,9 +6667,26 @@ threading.Thread(target=_monitor_subprocess, daemon=True).start()
 BRAND_NAME = "Trove"
 BRAND_TAGLINE = "CATCH EVERYTHING"
 
+# This build's version. The packaged build can override it via TROVE_APP_VERSION
+# (the same env the license service reads), so the two share one source of truth.
+# The update check compares this against the service's published /version.
+TROVE_APP_VERSION = os.environ.get("TROVE_APP_VERSION", "").strip() or "0.1.0-beta"
+
 
 def _brand_ctx():
     return {"brand": BRAND_NAME, "tagline": BRAND_TAGLINE}
+
+
+def _version_tuple(v):
+    """Best-effort numeric version tuple for comparison; non-numeric parts -> 0.
+    '0.2.0' > '0.1.0-beta' -> (0,2,0) > (0,1,0). Never raises."""
+    import re as _re
+    parts = _re.split(r"[.\-+]", str(v or ""))
+    out = []
+    for p in parts:
+        m = _re.match(r"^(\d+)", p)
+        out.append(int(m.group(1)) if m else 0)
+    return tuple(out) or (0,)
 
 
 @app.route("/")
@@ -6555,6 +6771,69 @@ def api_trove_session_end():
         return jsonify({"ok": True})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "reason": repr(exc)}), 200
+
+
+@app.route("/api/trove/update-check")
+def api_trove_update_check():
+    """Non-blocking version check against the license service's /version.
+
+    Compares this build (TROVE_APP_VERSION) to the latest published version and
+    reports whether an update is available. Detect + notify only, never installs.
+    Degrades silently (update_available False) if the service is unreachable."""
+    import trove_link
+    current = TROVE_APP_VERSION
+    base = os.environ.get("TROVE_LICENSE_URL", trove_link.DEFAULT_LICENSE_URL).rstrip("/")
+    latest = None
+    download_url = None
+    try:
+        import requests
+        r = requests.get(base + "/version", timeout=5.0)
+        if r.status_code == 200:
+            body = r.json()
+            latest = (body.get("version") or "").strip() or None
+            download_url = body.get("download_url")
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"current": current, "latest": None,
+                        "update_available": False, "error": repr(exc)}), 200
+    update_available = bool(latest and _version_tuple(latest) > _version_tuple(current))
+    return jsonify({
+        "current": current,
+        "latest": latest,
+        "update_available": update_available,
+        "download_url": download_url,
+    })
+
+
+@app.route("/unlock", methods=["GET", "POST"])
+def ui_unlock():
+    """Local unlock screen for the optional dashboard auth (TROVE_UI_AUTH=1)."""
+    if not _ui_auth_enabled():
+        # Not gated: nothing to unlock, send them to the dashboard.
+        resp = make_response("", 303)
+        resp.headers["Location"] = "/"
+        return resp
+    if request.method == "GET":
+        return make_response(render_template_string(UNLOCK_HTML, error="", **_brand_ctx()))
+    import hmac as _hm
+    submitted = (request.form.get("passphrase") or "")
+    if _hm.compare_digest(submitted, _ui_auth_passphrase()):
+        resp = make_response("", 303)
+        resp.headers["Location"] = "/"
+        resp.set_cookie(UI_AUTH_COOKIE, _ui_token(), httponly=True,
+                        samesite="Lax", max_age=7 * 24 * 3600, path="/")
+        return resp
+    return make_response(
+        render_template_string(UNLOCK_HTML, error="Incorrect passphrase, try again.",
+                               **_brand_ctx()), 401)
+
+
+@app.route("/lock", methods=["POST", "GET"])
+def ui_lock():
+    """Clear the unlock cookie (re-locks the dashboard)."""
+    resp = make_response("", 303)
+    resp.headers["Location"] = "/unlock" if _ui_auth_enabled() else "/"
+    resp.delete_cookie(UI_AUTH_COOKIE, path="/")
+    return resp
 
 
 @app.route("/add")
@@ -8164,6 +8443,36 @@ def api_library_play():
     except Exception as e:
         return jsonify({"error": f"launch: {e}"}), 500
     return jsonify({"ok": True, "player": pid, "played": target.name})
+
+
+@app.route("/api/library/export", methods=["POST"])
+def api_library_export():
+    """Export (copy) a recording into an `_exports` folder under the recordings
+    root, a predictable place to grab or move it from. Path-confined like play:
+    `rel` resolves strictly inside the root, so no traversal or absolute paths."""
+    body = request.get_json(silent=True) or {}
+    rel = (body.get("rel") or "").strip()
+    root = _library_root()
+    try:
+        target = _library_resolve(rel, root)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if not target.is_file():
+        return jsonify({"error": f"not found: {rel}"}), 404
+    if _is_partial(target.name):
+        return jsonify({"error": "recording is still in progress"}), 400
+    try:
+        import shutil as _sh
+        exports = Path(root) / "_exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        dest = exports / target.name
+        if dest.exists() and dest.stat().st_size == target.stat().st_size:
+            return jsonify({"ok": True, "already": True, "exported": target.name,
+                            "folder": str(exports)})
+        _sh.copy2(str(target), str(dest))
+        return jsonify({"ok": True, "exported": target.name, "folder": str(exports)})
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"error": f"export: {e}"}), 500
 
 
 @app.route("/file")

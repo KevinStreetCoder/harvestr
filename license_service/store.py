@@ -20,7 +20,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from .db import accounts, invoices, sessions
+from .db import accounts, activations, invoices, sessions
 
 
 def _row_to_dict(row) -> Optional[dict]:
@@ -84,6 +84,98 @@ class Store:
                     machine_fingerprint=machine_fingerprint,
                 )
             )
+
+    # --- device activations (multi-device, spec §6.2) ---------------------
+    # A paid account may bind up to N machines. Each row is opaque (an issued
+    # activation id + a salted fingerprint hash); nothing identifies a person.
+
+    def list_activations(self, account_id: str) -> list:
+        """Active devices for an account, oldest first (plain dict rows)."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(activations)
+                .where(activations.c.account_id == account_id)
+                .order_by(activations.c.created_at.asc())
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def count_activations(self, account_id: str) -> int:
+        with self.engine.connect() as conn:
+            n = conn.execute(
+                select(func.count())
+                .select_from(activations)
+                .where(activations.c.account_id == account_id)
+            ).scalar_one()
+        return int(n)
+
+    def get_activation_by_fingerprint(self, account_id: str, fingerprint: str) -> Optional[dict]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(activations).where(
+                    activations.c.account_id == account_id,
+                    activations.c.machine_fingerprint == fingerprint,
+                )
+            ).first()
+        return _row_to_dict(row)
+
+    def touch_activation(self, account_id: str, fingerprint: str, now: int) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                activations.update()
+                .where(
+                    activations.c.account_id == account_id,
+                    activations.c.machine_fingerprint == fingerprint,
+                )
+                .values(last_seen=now)
+            )
+
+    def add_activation(
+        self, activation_id: str, account_id: str, fingerprint: str, now: int
+    ) -> dict:
+        """Insert a new device activation (caller enforces the max-device guard)."""
+        with self.engine.begin() as conn:
+            conn.execute(
+                activations.insert().values(
+                    activation_id=activation_id,
+                    account_id=account_id,
+                    machine_fingerprint=fingerprint,
+                    created_at=now,
+                    last_seen=now,
+                )
+            )
+            row = conn.execute(
+                select(activations).where(activations.c.activation_id == activation_id)
+            ).first()
+        return _row_to_dict(row)
+
+    def remove_activation(
+        self,
+        account_id: str,
+        *,
+        activation_id: Optional[str] = None,
+        fingerprint: Optional[str] = None,
+    ) -> int:
+        """Delete one of this account's device activations (frees a slot).
+
+        Scoped to ``account_id`` so an account can only ever deactivate its own
+        devices. Returns the number of rows removed (0 if no match)."""
+        if not activation_id and not fingerprint:
+            return 0
+        cond = [activations.c.account_id == account_id]
+        if activation_id:
+            cond.append(activations.c.activation_id == activation_id)
+        if fingerprint:
+            cond.append(activations.c.machine_fingerprint == fingerprint)
+        with self.engine.begin() as conn:
+            result = conn.execute(activations.delete().where(*cond))
+        return int(result.rowcount or 0)
+
+    def clear_activations(self, account_id: str) -> int:
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                activations.delete().where(activations.c.account_id == account_id)
+            )
+        return int(result.rowcount or 0)
 
     # --- sessions / rolling window ----------------------------------------
 
@@ -324,7 +416,10 @@ class Store:
     # --- admin: subscription + quota mutations ----------------------------
 
     def revoke_paid(self, account_id: str) -> None:
-        """Drop an account back to the free tier, clearing its entitlement."""
+        """Drop an account back to the free tier, clearing its entitlement.
+
+        Device activations are a paid-tier binding, so they are cleared too: a
+        re-subscribed account starts fresh with its full device allowance."""
         with self.engine.begin() as conn:
             conn.execute(
                 accounts.update()
@@ -335,6 +430,9 @@ class Store:
                     activation_id=None,
                     machine_fingerprint=None,
                 )
+            )
+            conn.execute(
+                activations.delete().where(activations.c.account_id == account_id)
             )
 
     def set_paid_expiry(self, account_id: str, *, paid_expiry: int) -> None:

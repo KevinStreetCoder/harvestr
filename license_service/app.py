@@ -59,6 +59,29 @@ def _accepted_vouchers() -> set:
     return {v.strip() for v in raw.split(",") if v.strip()}
 
 
+def _mask_fp(fp: Optional[str]) -> Optional[str]:
+    """Masked, log-safe form of an opaque device fingerprint: ``trove:ab12…7f90``.
+
+    The fingerprint is already a salted hash (zero-PII); masking keeps even that
+    out of any human-visible surface, matching ``trove_link.mask_account_id``."""
+    if not fp:
+        return None
+    if len(fp) <= 12:
+        return "trove:" + fp
+    return f"trove:{fp[:4]}…{fp[-4:]}"
+
+
+def _activation_view(row: Dict[str, Any], *, current_fp: str = "") -> Dict[str, Any]:
+    """Masked, UI-safe view of a device activation (no raw fingerprint leaves)."""
+    return {
+        "activation_id": row["activation_id"],
+        "device_masked": _mask_fp(row["machine_fingerprint"]),
+        "created_at": row["created_at"],
+        "last_seen": row["last_seen"],
+        "current": bool(current_fp) and row["machine_fingerprint"] == current_fp,
+    }
+
+
 async def _read_body(request: Request) -> Dict[str, Any]:
     raw = await request.body()
     if not raw:
@@ -263,12 +286,34 @@ def create_app(
                     content={"error": "payment_required", "reason": "no_entitlement"},
                 )
 
+        # Multi-device binding (spec §6.2). Re-activating an already-bound device
+        # reuses its slot; a brand-new device is rejected once the account is at
+        # its max-device count, with a clear reason the UI turns into guidance.
+        device = db.get_activation_by_fingerprint(ctx.account_id, fingerprint)
+        if device is not None:
+            db.touch_activation(ctx.account_id, fingerprint, now)
+            activation_id = device["activation_id"]
+        else:
+            active = db.count_activations(ctx.account_id)
+            if active >= cfg.max_activations:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": "activation_limit_reached",
+                        "reason": "activation_limit_reached",
+                        "active_devices": active,
+                        "max_activations": cfg.max_activations,
+                    },
+                )
+            activation_id = uuid.uuid4().hex
+            db.add_activation(activation_id, ctx.account_id, fingerprint, now)
+
         token = tokens.mint_entitlement(
             private_seed=cfg.private_seed,
             account_id=ctx.account_id,
             tier="paid",
             machine_fingerprint=fingerprint,
-            activation_id=acct["activation_id"],
+            activation_id=activation_id,
             expiry=acct["paid_expiry"],
             issued_at=now,
         )
@@ -279,10 +324,44 @@ def create_app(
                 account_id=ctx.account_id,
                 tier="paid",
                 expiry=acct["paid_expiry"],
-                activation_id=acct["activation_id"],
+                activation_id=activation_id,
                 machine_fingerprint=fingerprint,
             ),
         )
+
+    # --- license/deactivate -----------------------------------------------
+    # Signed, account-scoped: release one of this account's device activations,
+    # freeing a slot so another machine can activate. An account can only ever
+    # deactivate its own devices (the delete is scoped to ctx.account_id).
+    @app.post("/license/deactivate")
+    async def license_deactivate(request: Request):
+        ctx, body, err = await _authenticate(request)
+        if err is not None:
+            return err
+        now = now_fn()
+        activation_id = str(body.get("activation_id", "")).strip() or None
+        fingerprint = str(body.get("machine_fingerprint", "")).strip() or None
+        if not activation_id and not fingerprint:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "bad_request", "reason": "missing_device"},
+            )
+        removed = db.remove_activation(
+            ctx.account_id, activation_id=activation_id, fingerprint=fingerprint
+        )
+        if removed == 0:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "reason": "unknown_device"},
+            )
+        remaining = db.count_activations(ctx.account_id)
+        return {
+            "ok": True,
+            "removed": removed,
+            "active_devices": remaining,
+            "max_activations": cfg.max_activations,
+            "free_slots": max(0, cfg.max_activations - remaining),
+        }
 
     # --- license/status ----------------------------------------------------
     @app.get("/license/status", response_model=LicenseResp)
@@ -332,6 +411,10 @@ def create_app(
         now = now_fn()
         acct = db.get_account(ctx.account_id)  # _authenticate upserted it
         snap = quota.snapshot(db, acct, now=now, settings=cfg)
+        # Masked device list (spec §6.2). "current" marks the requesting machine
+        # when it sent its fingerprint (the recorder does; the browser does not).
+        current_fp = str(_body.get("machine_fingerprint", "")).strip() if _body else ""
+        acts = db.list_activations(ctx.account_id)
         return {
             "account_id": ctx.account_id,
             "tier": snap.tier,
@@ -345,6 +428,9 @@ def create_app(
             "max_session_seconds": snap.max_session_seconds,
             "free_limit_override": snap.free_limit_override,
             "last_seen": acct["last_seen"],
+            "activations": [_activation_view(a, current_fp=current_fp) for a in acts],
+            "activation_count": len(acts),
+            "max_activations": cfg.max_activations,
         }
 
     # ======================================================================
@@ -619,6 +705,8 @@ def create_app(
             "snapshot": asdict(snap),
             "usage": usage,
             "recent_sessions": db.recent_sessions(account_id, limit=25),
+            "activations": [_activation_view(a) for a in db.list_activations(account_id)],
+            "max_activations": cfg.max_activations,
         }
 
     @app.post("/admin/api/accounts/{account_id}/subscription")

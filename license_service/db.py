@@ -58,6 +58,25 @@ sessions = Table(
     Index("idx_sessions_acct_started", "account_id", "started_at"),
 )
 
+# Device activations for a paid account (multi-device support, spec §6.2). A
+# paid account may be activated on up to N machines (``max_activations``, default
+# 2). Zero-PII: each row holds an opaque server-issued ``activation_id``, the
+# opaque account it belongs to, and the client's salted ``machine_fingerprint``
+# hash -- nothing that identifies a person or a machine. One row per
+# (account_id, machine_fingerprint); re-activating the same device reuses its
+# slot instead of consuming a new one.
+activations = Table(
+    "activations",
+    metadata,
+    Column("activation_id", String(64), primary_key=True),  # opaque, server-issued
+    Column("account_id", String(32), nullable=False),
+    Column("machine_fingerprint", Text, nullable=False),  # salted hash, opaque
+    Column("created_at", BigInteger, nullable=False),
+    Column("last_seen", BigInteger, nullable=False),
+    Index("idx_activations_account", "account_id"),
+    Index("idx_activations_acct_fp", "account_id", "machine_fingerprint", unique=True),
+)
+
 # Crypto (BTCPay) invoices. Zero-PII: a provider invoice id, the opaque account
 # it is tied to, the plan amount/currency, and status/timestamps. The ``granted``
 # flag makes the "InvoiceSettled -> grant paid" webhook idempotent: the same

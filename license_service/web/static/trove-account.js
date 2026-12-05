@@ -7,7 +7,7 @@
  * never leaves the device. */
 (function () {
   "use strict";
-  const { toast, btnBusy, fmtWhen, fmtDuration, copyText } = window.TroveUI;
+  const { toast, btnBusy, fmtWhen, fmtDuration, copyText, icon } = window.TroveUI;
   const SS_KEY = "trove-web-account"; // localStorage: entropy (base64url)
 
   let account = null;      // current in-memory account (has _secretKey)
@@ -65,7 +65,104 @@
       : "Free" + (ov.free_limit_override != null ? " (custom limit " + ov.limit + ")" : "");
     $("st-cap").textContent = fmtDuration(ov.max_session_seconds) + " per session";
     $("st-lastseen").textContent = fmtWhen(ov.last_seen);
+    renderDevices(ov);
     show("view-status");
+  }
+
+  // ── Device activations (multi-device) ───────────────────────────────────
+  // Device management is a paid-tier feature: activations only exist for paid
+  // accounts. Fingerprints arrive already masked (trove:xxxx…yyyy); the raw
+  // hash never leaves the server.
+  function renderDevices(ov) {
+    const card = $("card-devices");
+    if (!card) return;
+    const acts = Array.isArray(ov.activations) ? ov.activations : [];
+    const max = ov.max_activations || 2;
+    if (!ov.paid && acts.length === 0) { card.style.display = "none"; return; }
+    card.style.display = "";
+    $("dev-max").textContent = max;
+    const count = $("dev-count");
+    count.textContent = acts.length + " of " + max + " devices";
+    count.className = "pill" + (acts.length >= max ? " free" : "");
+    const list = $("dev-list");
+    list.innerHTML = "";
+    if (acts.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "dev-empty";
+      empty.textContent = "No devices activated yet. Open the Trove recorder on a machine to activate it.";
+      list.appendChild(empty);
+      return;
+    }
+    acts.forEach((d) => {
+      const row = document.createElement("div");
+      row.className = "dev-row" + (d.current ? " is-current" : "");
+
+      const ic = document.createElement("span");
+      ic.className = "dev-ic"; ic.innerHTML = icon("monitor");
+      row.appendChild(ic);
+
+      const main = document.createElement("div");
+      main.className = "dev-main";
+      const idLine = document.createElement("div");
+      idLine.className = "dev-id";
+      const idSpan = document.createElement("span");
+      idSpan.className = "mono"; idSpan.textContent = d.device_masked || "unknown device";
+      idLine.appendChild(idSpan);
+      if (d.current) {
+        const here = document.createElement("span");
+        here.className = "dev-here"; here.textContent = "This device";
+        idLine.appendChild(here);
+      }
+      main.appendChild(idLine);
+      const meta = document.createElement("div");
+      meta.className = "dev-meta";
+      const activated = d.created_at ? "Activated " + fmtWhen(d.created_at) : "Activated";
+      const seen = d.last_seen ? ", last seen " + fmtWhen(d.last_seen) : "";
+      meta.textContent = activated + seen;
+      main.appendChild(meta);
+      row.appendChild(main);
+
+      const off = document.createElement("button");
+      off.className = "ghost xs dev-off";
+      off.innerHTML = icon("power") + "<span>Deactivate</span>";
+      off.addEventListener("click", (e) => confirmDeactivate(e.currentTarget, d));
+      row.appendChild(off);
+
+      list.appendChild(row);
+    });
+  }
+
+  // Inline two-step confirm (no window.confirm, no modal dependency): the first
+  // click arms the button, a second within the window performs the deactivation.
+  function confirmDeactivate(btn, device) {
+    if (btn.dataset.armed === "1") { doDeactivate(btn, device); return; }
+    btn.dataset.armed = "1";
+    const original = btn.innerHTML;
+    btn.innerHTML = icon("power") + "<span>Confirm?</span>";
+    const reset = () => { if (btn.dataset.armed === "1") { btn.dataset.armed = "0"; btn.innerHTML = original; } };
+    btn.dataset.resetTimer = String(setTimeout(reset, 8000));
+  }
+
+  async function doDeactivate(btn, device) {
+    clearTimeout(Number(btn.dataset.resetTimer));
+    btn.dataset.armed = "0";
+    const done = btnBusy(btn);
+    try {
+      const r = await window.TroveCrypto.request(account, "POST", "/license/deactivate",
+        { activation_id: device.activation_id });
+      if (r.status === 401) { toast("Signature rejected, check your clock", "error"); return; }
+      if (!r.ok) {
+        const reason = (r.json && r.json.reason) || ("error " + r.status);
+        toast("Could not deactivate (" + reason + ")", "error");
+        return;
+      }
+      toast("Device deactivated, a slot is free", "success");
+      await refreshStatus();  // re-renders the device list from fresh overview
+    } catch (e) {
+      toast("Could not deactivate: " + e.message, "error");
+    } finally {
+      done();
+    }
   }
 
   async function loadOverview() {

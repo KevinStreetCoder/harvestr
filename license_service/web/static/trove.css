@@ -278,6 +278,30 @@ td.mono, th.mono { font-family: var(--font-mono); font-size: 11.5px; color: var(
 .meter .seg.on { background: var(--accent); border-color: var(--accent); }
 .meter .seg.used { background: var(--bg-3); border-color: var(--border); opacity: .45; }
 
+/* ── Device activations (multi-device) ───────────────────────────────── */
+.dev-list { display: flex; flex-direction: column; gap: 8px; }
+.dev-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2);
+}
+.dev-row.is-current { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.dev-row .dev-ic { width: 20px; height: 20px; flex: 0 0 auto; color: var(--text-3); }
+.dev-row.is-current .dev-ic { color: var(--accent); }
+.dev-main { min-width: 0; flex: 1 1 auto; }
+.dev-id { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.dev-id .mono { font-family: var(--font-mono); font-weight: 500; }
+.dev-here { font-size: 10.5px; text-transform: uppercase; letter-spacing: .4px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--r-pill); padding: 1px 7px; }
+.dev-meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+/* Danger-ghost: reads as a destructive action but stays legible in both themes
+   (the plain .danger class forces white text, invisible on the light surface). */
+.dev-row .dev-off { flex: 0 0 auto; color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+.dev-row .dev-off:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); }
+.dev-empty { padding: 14px 4px; font-size: 13px; color: var(--text-3); text-align: center; }
+@media (max-width: 480px) {
+  .dev-row { flex-wrap: wrap; }
+  .dev-row .dev-off { width: 100%; justify-content: center; }
+}
+
 /* ── Recovery phrase grid ────────────────────────────────────────────── */
 .phrase-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
 @media (max-width: 680px) { .phrase-grid { grid-template-columns: repeat(2, 1fr); } }

@@ -138,6 +138,7 @@ _ICON_PATHS = {
     "info": '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
     "monitor": '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
     "external": '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+    "power": '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
 }
 
 
@@ -538,6 +539,15 @@ def account_page() -> str:
       <div class="kv"><span class="k">Session cap</span><span class="v" id="st-cap"></span></div>
       <div class="kv" id="kv-expiry" style="display:none"><span class="k">Subscription until</span><span class="v" id="st-expiry"></span></div>
       <div class="kv"><span class="k">Last seen by service</span><span class="v" id="st-lastseen"></span></div>
+    </div>
+
+    <div class="card" id="card-devices" style="display:none">
+      <div class="row between" style="margin-bottom:4px">
+        <h2 style="margin:0">Devices</h2>
+        <span class="pill" id="dev-count"></span>
+      </div>
+      <p class="sub">Your paid plan runs the recorder on up to <span id="dev-max">2</span> machines at once. Deactivate one to free a slot for another.</p>
+      <div id="dev-list" class="dev-list"></div>
     </div>
 
     <div class="row">

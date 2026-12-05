@@ -68,6 +68,10 @@ class Settings:
     token_ttl_seconds: int
     paid_term_seconds: int
     request_max_skew_seconds: int
+    # Multi-device: how many machines one paid account may be activated on at
+    # once (spec §6.2). Re-activating an already-bound device is free; a new
+    # device past this count is rejected until one is deactivated.
+    max_activations: int = 2
     admin_token: str = ""
     log_level: str = "INFO"
     log_json: bool = True
@@ -117,6 +121,7 @@ class Settings:
             token_ttl_seconds=int(os.environ.get("TROVE_TOKEN_TTL", str(14 * 24 * 3600))),
             paid_term_seconds=int(os.environ.get("TROVE_PAID_TERM", str(30 * 24 * 3600))),
             request_max_skew_seconds=int(os.environ.get("TROVE_MAX_SKEW", "300")),
+            max_activations=max(1, int(os.environ.get("TROVE_MAX_ACTIVATIONS", "2"))),
             admin_token=os.environ.get("TROVE_ADMIN_TOKEN", "").strip(),
             log_level=os.environ.get("TROVE_LOG_LEVEL", "INFO"),
             log_json=os.environ.get("TROVE_LOG_JSON", "1") not in ("0", "false", "False"),

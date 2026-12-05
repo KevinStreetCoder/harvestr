@@ -134,6 +134,10 @@ _ICON_PATHS = {
     "eyeoff": '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
     "arrow": '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
     "chevron": '<polyline points="6 9 12 15 18 9"/>',
+    "copy": '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    "info": '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+    "monitor": '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+    "external": '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
 }
 
 
@@ -709,6 +713,20 @@ def download_page() -> str:
     {_ic("info")}
     <div>You can download {BRAND_NAME} without an account, but your anonymous license is what unlocks it.
       <a href="/account" class="gold">Create your free account</a> first, it takes under a minute.</div>
+  </div>
+
+  <!-- Local-origin bridge: hand off to a recorder already running on this machine. -->
+  <div class="card dl-recorder">
+    <span class="dl-recorder-ic">{_ic("monitor")}</span>
+    <div class="dl-recorder-text">
+      <span class="dl-recorder-label">Already running {BRAND_NAME}?</span>
+      <h2 style="margin:2px 0 0">Open your recorder</h2>
+      <p class="sub" style="margin:5px 0 0">Your anonymous license unlocks the local recorder on this machine.
+        Jump straight to its live dashboard, no second sign in.</p>
+    </div>
+    <a class="btn primary" href="http://127.0.0.1:7860/#live">
+      {_ic("external", "", "2.2")} Open recorder
+    </a>
   </div>
 
   <div class="card dl-download">

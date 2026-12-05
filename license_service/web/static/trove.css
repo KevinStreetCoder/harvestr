@@ -116,12 +116,12 @@ header {
   .header-nav a { flex: 1 1 auto; text-align: center; }
 }
 .theme-toggle {
-  background: transparent; border: 1px solid var(--border); color: var(--text-2);
-  width: 34px; height: 34px; border-radius: var(--r-md); cursor: pointer;
+  background: var(--bg-3); border: 1px solid var(--border-2); color: var(--text-2);
+  width: 34px; height: 34px; padding: 0; border-radius: var(--r-md); cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
   transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.theme-toggle:hover { color: var(--text); border-color: var(--border-2); }
+.theme-toggle:hover { color: var(--text); border-color: var(--border-2); background: color-mix(in srgb, var(--bg-3) 70%, var(--text) 8%); }
 .theme-toggle svg { width: 16px; height: 16px; }
 .theme-toggle .moon { display: none; }
 .theme-toggle .sun  { display: block; }
@@ -600,6 +600,26 @@ a.dl-acct:hover { text-decoration: none; border-color: var(--border-2); }
 
 /* Download page: the sign-in hint styled as a card-sized callout. */
 .card.dl-signin { margin-bottom: 18px; }
+
+/* Download page: local-origin bridge to a recorder already running on :7860. */
+.dl-recorder {
+  display: flex; align-items: center; gap: 15px; margin-bottom: 18px;
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-2));
+}
+.dl-recorder-ic {
+  width: 44px; height: 44px; border-radius: var(--r-md); flex: 0 0 auto;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.dl-recorder-ic .ic { width: 22px; height: 22px; }
+.dl-recorder-text { flex: 1 1 auto; min-width: 0; }
+.dl-recorder-label { color: var(--text-2); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+.dl-recorder .btn { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .dl-recorder { flex-wrap: wrap; }
+  .dl-recorder .btn { width: 100%; }
+}
 
 /* Download card header (icon badge + title). */
 .dl-download-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 18px; }

@@ -2298,6 +2298,18 @@ INDEX_HTML = r"""
   .drive-legend #disk-lbl-warn.warn { color: var(--warn); font-weight: 600; }
   .drive-legend #disk-lbl-warn.bad  { color: var(--bad);  font-weight: 600; }
 
+  /* Recordings-drive-unavailable banner (Live tab) */
+  .drive-banner {
+    display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 16px;
+    border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--border)); border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--bad) 9%, var(--bg-2));
+  }
+  .drive-banner[hidden] { display: none; }
+  .drive-banner .ic { width: 22px; height: 22px; flex: 0 0 auto; color: var(--bad); }
+  .drive-banner-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .drive-banner-text strong { font-size: 13.5px; color: var(--bad); font-weight: 700; }
+  .drive-banner-text span { font-size: 12px; color: var(--text-2); }
+
   /* Repair progress banner (Live tab) */
   .repair-banner {
     background: color-mix(in srgb, var(--accent) 9%, var(--bg-2));
@@ -2802,6 +2814,16 @@ INDEX_HTML = r"""
 </section><!-- /page-archive -->
 
 <section id="page-live" class="page" role="tabpanel" aria-labelledby="tab-live" hidden>
+  <!-- Recordings-drive-unavailable banner. The recorder holds recording when the
+       configured drive is unreachable and resumes on its own when it returns;
+       this surfaces that state clearly. -->
+  <div id="drive-banner" class="drive-banner" hidden>
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/></svg>
+    <div class="drive-banner-text">
+      <strong>Recordings drive unavailable</strong>
+      <span id="drive-banner-detail">Recording is paused. It resumes automatically when the drive is reconnected.</span>
+    </div>
+  </div>
   <!-- Shown while the Live manager restores the tracked fleet. At ~1450 models
        that takes minutes, and it is NOT an error, the old UI showed the
        failure card below for the whole window. -->
@@ -5144,7 +5166,30 @@ async function liveLoadSites() {
   }
 }
 
+// Poll the recordings-drive status and surface the "drive unavailable" banner.
+// The recorder holds recording while the drive is away and resumes on its own
+// when it returns, so this is purely a status reflection, it starts nothing.
+async function checkDriveStatus() {
+  const el = document.getElementById('drive-banner');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/live/drive', { cache: 'no-store' });
+    const d = await r.json();
+    if (d && d.available === false) {
+      const detail = document.getElementById('drive-banner-detail');
+      if (detail) {
+        detail.textContent = 'The drive at ' + (d.drive || 'its path') +
+          ' is not mounted, so recording is paused. It resumes automatically when the drive is reconnected.';
+      }
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  } catch (_) { /* best-effort: leave the banner as-is */ }
+}
+
 async function liveRefresh() {
+  checkDriveStatus();
   // 2026-05-10: bypass api() helper which calls r.json(), browser
   // extensions (cookie-extractors, password managers) wrap fetch and
   // sometimes throw mid-parse on the larger Live response (660 KB).
@@ -8570,6 +8615,56 @@ def api_live_summary():
     if not _live:
         return jsonify({**_live_boot_state(), "summary": {}})
     return jsonify({"available": True, "summary": _live.live_summary()})
+
+
+def _drive_status_for(path):
+    """Pure, testable availability check for the recordings location.
+
+    The key signal is whether the configured drive is mounted: the recorder
+    holds recording while it is away and resumes when it returns, so a missing
+    drive (its root absent) means "unavailable, recording paused". A merely
+    missing subfolder on a present drive is fine (the recorder creates it).
+    Never writes anything (safe while the disk is intentionally removed)."""
+    p = Path(str(path))
+    drive = os.path.splitdrive(str(p))[0]  # "E:" on Windows, "" elsewhere
+    if drive:
+        drive_root = drive + os.sep
+    else:
+        drive_root = str(p.anchor) or os.sep
+    try:
+        drive_present = os.path.exists(drive_root)
+    except OSError:
+        drive_present = False
+    dir_exists = False
+    writable = False
+    try:
+        dir_exists = p.exists()
+        writable = bool(dir_exists and os.access(str(p), os.W_OK))
+    except OSError:
+        dir_exists = False
+    return {
+        "configured": str(p),
+        "drive": drive_root,
+        "drive_present": bool(drive_present),
+        "dir_exists": bool(dir_exists),
+        "writable": writable,
+        "available": bool(drive_present),
+    }
+
+
+@app.route("/api/live/drive")
+def api_live_drive():
+    """Is the configured recordings drive reachable right now? Drives the
+    'recordings drive unavailable, recording paused' banner. Read-only."""
+    live_dir = getattr(_live, "live_dir", None) if _live else None
+    if not live_dir:
+        live_dir = os.environ.get("HARVESTR_LIVE_DEFAULT") or str(DOWNLOADS_DIR)
+    st = _drive_status_for(live_dir)
+    try:
+        st["recording"] = int(_live.live_summary().get("recording", 0)) if _live else 0
+    except Exception:  # noqa: BLE001
+        st["recording"] = 0
+    return jsonify(st)
 
 
 @app.route("/api/live/bulk_add", methods=["POST"])

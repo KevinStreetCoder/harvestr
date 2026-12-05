@@ -589,10 +589,19 @@ def create_app(
         The recorder compares its own build version against this and surfaces a
         non-blocking "update available" notice; there is no silent auto-install.
         """
+        # Optional release integrity fields for the client's auto-update manager:
+        # a SHA256 of the download artifact (so a staged build can be verified
+        # before it is ever applied) and a "mandatory" flag. Both are env-driven
+        # and empty by default, so nothing changes until a real signed release is
+        # published. Never a secret -- a checksum is public by nature.
+        sha = (os.environ.get("TROVE_RELEASE_SHA256", "") or "").strip().lower() or None
+        mandatory = os.environ.get("TROVE_RELEASE_MANDATORY", "0") in ("1", "true", "True", "yes", "on")
         return {
             "version": pages.APP_VERSION,
             "download_url": pages.DOWNLOAD_URL or None,
             "name": pages.BRAND_NAME,
+            "sha256": sha,
+            "mandatory": mandatory,
         }
 
     @app.get("/pay/config")

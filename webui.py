@@ -2223,6 +2223,18 @@ INDEX_HTML = r"""
   @media (max-width: 480px) { .acct-grid { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .acct-meter-fill { transition: none; } }
 
+  /* Software update panel */
+  .um-meta { margin: 0 20px 4px; display: flex; flex-direction: column; gap: 7px; }
+  .um-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
+  .um-row .k { color: var(--text-3); text-transform: uppercase; font-size: 10.5px; letter-spacing: .4px; }
+  .um-row .v { color: var(--text); font-weight: 600; font-family: var(--font-mono); font-size: 12px; }
+  .um-row .v.ok { color: var(--good); } .um-row .v.warn { color: var(--warn); } .um-row .v.bad { color: var(--bad); }
+  .um-note { margin: 2px 20px 0; font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
+  .um-note.warn { color: var(--warn); }
+  .um-spin { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--border-2); border-top-color: var(--accent); border-radius: 50%; animation: um-spin .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes um-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .um-spin { animation: none; } }
+
   /* Disk / Storage */
   .drive-bar {
     display: flex; height: 22px; border-radius: 6px; overflow: hidden;
@@ -2418,11 +2430,11 @@ INDEX_HTML = r"""
 
   <div class="header-spacer" style="flex:1"></div>
 
-  <a class="trove-update" id="trove-update" href="http://127.0.0.1:8900/download"
-     target="_blank" rel="noopener" data-tip="A newer version is available" hidden>
+  <button class="trove-update" id="trove-update" type="button" onclick="openUpdateModal()"
+     data-tip="A newer version is available" hidden>
     <svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     <span id="trove-update-label">Update</span>
-  </a>
+  </button>
 
   <a class="trove-acct" id="trove-acct" href="http://127.0.0.1:8900/account"
      target="_blank" rel="noopener" data-tip="Your Trove account, tier and quota"
@@ -3232,6 +3244,26 @@ INDEX_HTML = r"""
       </a>
       <button class="primary xs" onclick="closeAccountModal()">Done</button>
     </div>
+  </div>
+</div>
+
+<!-- Software update panel. Honest about what will happen; never restarts a
+     recording without an explicit confirm. -->
+<div class="modal-backdrop" id="update-modal" onclick="closeUpdateModal(event)"
+     role="dialog" aria-modal="true" aria-labelledby="um-title">
+  <div class="modal-card dialog" onclick="event.stopPropagation()" style="position:relative">
+    <button class="xs ghost upgrade-x" onclick="closeUpdateModal()" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div class="dialog-head">
+      <div class="icon-wrap">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </div>
+      <h3 id="um-title">Software update</h3>
+      <p class="msg" id="um-msg"></p>
+    </div>
+    <div class="um-meta" id="um-meta"></div>
+    <div class="dialog-actions" id="um-actions"></div>
   </div>
 </div>
 
@@ -6507,7 +6539,7 @@ document.addEventListener('keydown', (e) => {
     // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
-    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal','account-modal'].forEach(id => {
+    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal','account-modal','update-modal'].forEach(id => {
       const m = document.getElementById(id);
       if (m && m.classList.contains('show')) m.classList.remove('show');
     });
@@ -6802,24 +6834,146 @@ function closeUpgrade(event) {
   if (m) m.classList.remove('show');
 }
 
-// Non-blocking update check: surfaces an "Update" chip when the service
-// publishes a newer version. Detect + notify only, never installs.
+// Software update: surfaces a chip when a newer version is available, and an
+// update panel that is honest about what will happen. Automatic but SAFE:
+// staging (download+verify) can happen in the background, but applying never
+// interrupts an active recording without an explicit confirm.
+let _updateState = null;
+function _umChipLabel(s) {
+  if (s.status === 'downloading') return 'Updating…';
+  if (s.status === 'staged' || s.status === 'staged_unverified') return 'Update ready';
+  return 'Update to ' + (s.latest || '');
+}
 async function checkForUpdate() {
   const el = document.getElementById('trove-update');
   if (!el) return;
   try {
     const r = await fetch('/api/trove/update-check', { cache: 'no-store' });
-    const d = await r.json();
-    if (d && d.update_available) {
+    const s = await r.json();
+    _updateState = s;
+    const staged = s.status === 'staged' || s.status === 'staged_unverified';
+    const show = s && (s.update_available || s.status === 'downloading' || staged);
+    if (show) {
       const lbl = document.getElementById('trove-update-label');
-      if (lbl) lbl.textContent = 'Update to ' + d.latest;
-      if (d.download_url) el.href = d.download_url;
-      el.setAttribute('data-tip', 'Version ' + d.latest + ' is available (you have ' + d.current + ')');
+      if (lbl) lbl.textContent = _umChipLabel(s);
+      el.setAttribute('data-tip', 'Version ' + (s.latest || '?') + ' available (you have ' + (s.current || '?') + ')');
       el.hidden = false;
     } else {
       el.hidden = true;
     }
-  } catch (_) { /* silent: update check is best-effort */ }
+    const m = document.getElementById('update-modal');
+    if (m && m.classList.contains('show')) renderUpdateModal(s);
+  } catch (_) { /* best-effort */ }
+}
+
+function openUpdateModal() {
+  const m = document.getElementById('update-modal');
+  if (!m) return;
+  m.classList.add('show');
+  if (_updateState) renderUpdateModal(_updateState);
+  checkForUpdate();
+}
+function closeUpdateModal(event) {
+  if (event && event.target && event.target.id !== 'update-modal') return;
+  const m = document.getElementById('update-modal');
+  if (m) m.classList.remove('show');
+}
+function _umBtn(label, cls, onclick) {
+  const b = document.createElement('button');
+  b.className = cls; b.textContent = label;
+  if (onclick) b.onclick = onclick;
+  return b;
+}
+function renderUpdateModal(s) {
+  s = s || _updateState || {};
+  const title = document.getElementById('um-title');
+  const msg = document.getElementById('um-msg');
+  const meta = document.getElementById('um-meta');
+  const actions = document.getElementById('um-actions');
+  if (!meta || !actions) return;
+  const rec = s.recording_active || 0;
+  const staged = s.status === 'staged' || s.status === 'staged_unverified';
+  const modeTxt = { off: 'disabled', notify: 'notify only', auto: 'automatic' }[s.mode] || (s.mode || '');
+  let t = 'Software update', m = '';
+  if (!s.update_available && s.status !== 'downloading' && !staged) {
+    t = 'You are up to date'; m = 'This recorder is running the latest published version.';
+  } else if (s.status === 'downloading') {
+    t = 'Downloading update'; m = 'Fetching and verifying the new build in the background. Recording keeps running.';
+  } else if (s.status === 'staged') {
+    t = 'Update ready to apply'; m = 'Version ' + s.latest + ' is downloaded and checksum verified. It applies only on your go, and never interrupts a recording without your confirmation.';
+  } else if (s.status === 'staged_unverified') {
+    t = 'Update downloaded'; m = 'Version ' + s.latest + ' downloaded, but the service published no checksum to verify it. Apply only if you trust the source.';
+  } else if (s.status === 'error') {
+    t = 'Update problem'; m = 'Could not complete the update: ' + (s.error || 'unknown') + '.';
+  } else {
+    t = 'Update available'; m = 'Version ' + s.latest + ' is available. ' + (s.mode === 'auto' ? 'It will download automatically in the background.' : 'Download it now, then apply when you are ready.');
+  }
+  title.textContent = t; msg.textContent = m;
+
+  meta.innerHTML = '';
+  const addRow = (k, v, cls) => {
+    const row = document.createElement('div'); row.className = 'um-row';
+    const kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k;
+    const vv = document.createElement('span'); vv.className = 'v' + (cls ? (' ' + cls) : ''); vv.textContent = v;
+    row.appendChild(kk); row.appendChild(vv); meta.appendChild(row);
+  };
+  addRow('Installed', s.current || '?');
+  if (s.latest) addRow('Latest', s.latest, s.update_available ? 'ok' : '');
+  addRow('Auto-update', modeTxt);
+  if (rec) addRow('Recording now', rec + ' active', 'warn');
+
+  const note = document.getElementById('um-note'); if (note) note.remove();
+  if (staged && rec) {
+    const p = document.createElement('p'); p.id = 'um-note'; p.className = 'um-note warn';
+    p.textContent = 'Applying will stop ' + rec + ' active recording(s) and restart the recorder. You will be asked to confirm first.';
+    actions.parentNode.insertBefore(p, actions);
+  }
+
+  actions.innerHTML = '';
+  if (s.status === 'downloading') {
+    const sp = document.createElement('span');
+    sp.innerHTML = '<span class="um-spin"></span>Downloading…';
+    sp.style.cssText = 'display:flex;align-items:center;color:var(--text-2);font-size:13px;flex:1 1 auto;';
+    actions.appendChild(sp);
+    actions.appendChild(_umBtn('Close', 'ghost', closeUpdateModal));
+  } else if (s.update_available && !staged) {
+    actions.appendChild(_umBtn('Maybe later', 'ghost', closeUpdateModal));
+    actions.appendChild(_umBtn('Download update', 'primary', () => stageUpdate()));
+  } else if (staged) {
+    actions.appendChild(_umBtn('Later', 'ghost', closeUpdateModal));
+    actions.appendChild(_umBtn(rec ? 'Apply now (restarts recorder)' : 'Apply now', rec ? 'warn' : 'primary', () => applyUpdate(false)));
+  } else {
+    actions.appendChild(_umBtn('Close', 'primary', closeUpdateModal));
+  }
+}
+async function stageUpdate() {
+  try { await fetch('/api/trove/update/stage', { method: 'POST' }); } catch (_) {}
+  await checkForUpdate();
+  // Poll while the background download runs, then re-render.
+  for (let i = 0; i < 180; i++) {
+    if (!_updateState || _updateState.status !== 'downloading') break;
+    await new Promise(r => setTimeout(r, 1000));
+    await checkForUpdate();
+  }
+}
+async function applyUpdate(force) {
+  try {
+    const r = await fetch('/api/trove/update/apply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: !!force })
+    });
+    const d = await r.json();
+    if (d.ok === false && d.need_confirm) {
+      const ok = await confirmDialog(d.message || 'Apply the update now?',
+        { title: 'Apply update', tone: 'warn', confirmLabel: 'Apply and restart', cancelLabel: 'Cancel' });
+      if (ok) return applyUpdate(true);
+      return;
+    }
+    if (d.ok && d.applied) toast('Applying update, the recorder will restart', 'info');
+    else if (d.ok && d.manual) toast('Update staged on this device', 'success');
+    else if (d.ok === false) toast('Could not apply: ' + (d.reason || 'error'), 'error');
+    await checkForUpdate();
+  } catch (e) { toast('Apply failed: ' + e.message, 'error'); }
 }
 
 // ── Initial load + polling ───────────────────────────────────────────────
@@ -7047,35 +7201,79 @@ def api_trove_session_end():
         return jsonify({"ok": False, "reason": repr(exc)}), 200
 
 
+def _update_base_url():
+    import trove_link
+    return os.environ.get("TROVE_LICENSE_URL", trove_link.DEFAULT_LICENSE_URL)
+
+
+def _get_update_manager():
+    import trove_update
+    return trove_update.get_manager(
+        current_version=TROVE_APP_VERSION,
+        base_url_fn=_update_base_url,
+        staging_root=DATA_DIR / "updates",
+    )
+
+
+def _recording_active_count():
+    """How many live recordings are in progress right now (0 if unknown-safe)."""
+    try:
+        if _live is not None:
+            return int(_live.live_summary().get("recording", 0) or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
 @app.route("/api/trove/update-check")
 def api_trove_update_check():
-    """Non-blocking version check against the license service's /version.
-
-    Compares this build (TROVE_APP_VERSION) to the latest published version and
-    reports whether an update is available. Detect + notify only, never installs.
-    Degrades silently (update_available False) if the service is unreachable."""
-    import trove_link
-    current = TROVE_APP_VERSION
-    base = os.environ.get("TROVE_LICENSE_URL", trove_link.DEFAULT_LICENSE_URL).rstrip("/")
-    latest = None
-    download_url = None
+    """Version check against the license service's /version, via the update
+    manager. Behaviour depends on TROVE_AUTOUPDATE (off|notify|auto): notify (the
+    default) detects and surfaces; auto also stages (downloads + verifies) in the
+    background. Never installs or restarts here. Backward compatible: still
+    returns current/latest/update_available/download_url."""
     try:
-        import requests
-        r = requests.get(base + "/version", timeout=5.0)
-        if r.status_code == 200:
-            body = r.json()
-            latest = (body.get("version") or "").strip() or None
-            download_url = body.get("download_url")
+        mgr = _get_update_manager()
+        snap = mgr.check()
+        snap["recording_active"] = _recording_active_count()
+        return jsonify(snap)
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"current": current, "latest": None,
+        return jsonify({"current": TROVE_APP_VERSION, "latest": None,
                         "update_available": False, "error": repr(exc)}), 200
-    update_available = bool(latest and _version_tuple(latest) > _version_tuple(current))
-    return jsonify({
-        "current": current,
-        "latest": latest,
-        "update_available": update_available,
-        "download_url": download_url,
-    })
+
+
+@app.route("/api/trove/update/stage", methods=["POST"])
+def api_trove_update_stage():
+    """Explicitly download + verify the available update into the staging dir.
+    Used by the "Download" action in notify mode (auto mode stages on its own)."""
+    try:
+        mgr = _get_update_manager()
+        return jsonify(mgr.stage())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"status": "error", "error": repr(exc)}), 200
+
+
+@app.route("/api/trove/update/apply", methods=["POST"])
+def api_trove_update_apply():
+    """Apply a staged update. Guarded: refuses to interrupt an active recording
+    unless {"force": true} is sent (the UI confirms first). A source checkout
+    only records a marker + returns manual instructions; it never self-restarts."""
+    try:
+        mgr = _get_update_manager()
+        force = bool((request.get_json(silent=True) or {}).get("force"))
+        result = mgr.apply(recording_active=_recording_active_count(), force=force)
+        return jsonify(result)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "reason": repr(exc)}), 200
+
+
+# Start the self-update background loop (checks /version periodically; in auto
+# mode it also stages). No-ops in "off" mode and makes no network call at import
+# (the first check waits ~20s on its own daemon thread). Never restarts anything.
+try:
+    _get_update_manager().start()
+except Exception as _exc:  # noqa: BLE001
+    logging.getLogger("webui").debug(f"[trove] update manager start skipped: {_exc!r}")
 
 
 @app.route("/unlock", methods=["GET", "POST"])

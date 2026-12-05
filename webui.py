@@ -6495,12 +6495,17 @@ def api_trove_status():
     the header reads from here. Never returns the recovery phrase or the full
     account id (see trove_link.mask_account_id)."""
     try:
-        import trove_link
+        import trove_link, time as _t
         link = trove_link.get_link()
-        # Lazily establish the authenticated connection on first read so the
-        # link is "automatic" without blocking startup.
-        if not link.connected and link.available:
-            link.connect()
+        # Lazily establish the authenticated connection on first read, and refresh
+        # a stale view so a tier change (e.g. a crypto purchase) surfaces here
+        # without a restart. connect() is a cheap signed GET /account/overview and
+        # never consumes a metered session. The UI polls ~30s, so a 45s staleness
+        # means roughly every other poll re-syncs tier + quota.
+        if link.available:
+            age = (_t.time() - link.last_connect_at) if link.last_connect_at else None
+            if not link.connected or age is None or age > 45:
+                link.connect()
         return jsonify(link.status())
     except Exception as exc:  # noqa: BLE001
         return jsonify({"available": False, "connected": False,

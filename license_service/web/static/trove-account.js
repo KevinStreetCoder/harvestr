@@ -314,14 +314,17 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("btn-create").addEventListener("click", (e) => doCreate(e.currentTarget));
-    $("btn-recover").addEventListener("click", (e) => doRecover(e.currentTarget));
-    $("btn-copy-phrase").addEventListener("click", () => pendingPhrase && copyText(pendingPhrase.phrase));
-    $("phrase-ack").addEventListener("change", (e) => { $("btn-phrase-done").disabled = !e.target.checked; });
-    $("btn-phrase-done").addEventListener("click", (e) => doPhraseDone(e.currentTarget));
-    $("btn-refresh").addEventListener("click", (e) => { const d = btnBusy(e.currentTarget); refreshStatus().finally(d); });
-    $("btn-signout").addEventListener("click", signOut);
-    $("btn-copy-ref").addEventListener("click", () => myReferralCode && copyText(myReferralCode));
+    // Null-safe binding: a missing element (e.g. an older page template served by
+    // a not-yet-restarted process) must not throw and abort boot().
+    const on = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    on("btn-create", "click", (e) => doCreate(e.currentTarget));
+    on("btn-recover", "click", (e) => doRecover(e.currentTarget));
+    on("btn-copy-phrase", "click", () => pendingPhrase && copyText(pendingPhrase.phrase));
+    on("phrase-ack", "change", (e) => { const b = $("btn-phrase-done"); if (b) b.disabled = !e.target.checked; });
+    on("btn-phrase-done", "click", (e) => doPhraseDone(e.currentTarget));
+    on("btn-refresh", "click", (e) => { const d = btnBusy(e.currentTarget); refreshStatus().finally(d); });
+    on("btn-signout", "click", signOut);
+    on("btn-copy-ref", "click", () => myReferralCode && copyText(myReferralCode));
     boot();
   });
 })();

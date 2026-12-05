@@ -202,7 +202,9 @@ def _nav(active: str) -> str:
     # toggling body.signed-in; see the `.nav-download` rule in trove.css.
     dl_cls = "nav-download" + (" active" if active == "download" else "")
     download = f'<a href="/download" class="{dl_cls}" data-i18n="nav.download">Download</a>'
-    return f'<nav class="header-nav">{links}{download}</nav>'
+    rc_cls = "nav-remote" + (" active" if active == "remote" else "")
+    remote = f'<a href="/remote" class="{rc_cls}" data-i18n="nav.remote">Remote</a>'
+    return f'<nav class="header-nav">{links}{download}{remote}</nav>'
 
 
 def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head: str = "") -> str:
@@ -931,6 +933,57 @@ start-harvestr.bat</pre>
         f'<script src="{_sv("/static/trove-download.js")}"></script>'
     )
     return _shell(title=f"Get the {BRAND_NAME} app", body=body, active="download", scripts=scripts)
+
+
+# ── Remote control (dashboard <-> local agent bridge) ──────────────────────────
+
+def remote_page() -> str:
+    body = """
+<main class="container narrow" id="remote-root">
+  <h1 class="page-title">Remote control</h1>
+  <p class="page-sub">Drive the Trove recorder on your own machine from here. Control and status only,
+     over a direct local connection, your recordings never leave your device.</p>
+
+  <section id="rc-connect">
+    <div class="card">
+      <h2>Pair with your recorder</h2>
+      <p class="sub">On the recorder, open <strong>My account</strong>, then <strong>Remote access</strong>,
+         and choose <strong>Pair a dashboard</strong>. Enter its address and the one-time code it shows.</p>
+      <label class="field"><span>Local agent address</span>
+        <input id="rc-agent" type="text" value="http://127.0.0.1:7860" spellcheck="false"/></label>
+      <label class="field"><span>Pairing code</span>
+        <input id="rc-code" type="text" inputmode="numeric" placeholder="123-456" autocomplete="off"/></label>
+      <p class="field-err" id="rc-err" style="display:none"></p>
+      <button class="primary block" id="rc-pair">Pair</button>
+    </div>
+  </section>
+
+  <section id="rc-dash" class="hidden">
+    <div class="card">
+      <div class="row between"><h2 style="margin:0">Your recorder</h2>
+        <button class="ghost xs" id="rc-unpair">Disconnect</button></div>
+      <div class="kv"><span class="k">Agent</span><span class="v mono" id="rc-agent-shown"></span></div>
+      <div class="kv"><span class="k">Account</span><span class="v" id="rc-account"></span></div>
+      <div class="kv"><span class="k">Recording now</span><span class="v" id="rc-recording"></span></div>
+    </div>
+    <div class="card">
+      <h2>Track a model</h2>
+      <div class="rc-add-row">
+        <input id="rc-user" type="text" placeholder="username" spellcheck="false"/>
+        <select id="rc-site"></select>
+        <button class="primary" id="rc-add">Track</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between" style="margin-bottom:6px"><h2 style="margin:0">Models</h2>
+        <button class="ghost xs" id="rc-refresh">Refresh</button></div>
+      <div id="rc-models" class="dev-list"></div>
+    </div>
+  </section>
+</main>
+"""
+    scripts = f'<script src="{_sv("/static/trove-remote.js")}"></script>'
+    return _shell(title=f"{BRAND_NAME} remote", body=body, active="remote", scripts=scripts)
 
 
 # ── Admin console ─────────────────────────────────────────────────────────────

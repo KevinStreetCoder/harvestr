@@ -2223,6 +2223,14 @@ INDEX_HTML = r"""
   @media (max-width: 480px) { .acct-grid { grid-template-columns: 1fr; } }
   @media (prefers-reduced-motion: reduce) { .acct-meter-fill { transition: none; } }
 
+  /* Remote-access (bridge) block inside the account panel */
+  .am-bridge { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
+  .am-bridge .ab-off { font-size: 12px; color: var(--text-3); line-height: 1.5; margin: 0; }
+  .am-bridge .ab-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .am-bridge .ab-note { font-size: 11.5px; color: var(--text-3); line-height: 1.5; margin: 8px 0 0; }
+  .am-bridge .ab-code { font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: 4px; color: var(--accent); text-align: center; padding: 10px; border: 1px dashed var(--border-2); border-radius: var(--r-md); background: var(--sunken); }
+  .am-bridge .ab-exp { font-size: 11.5px; color: var(--text-3); text-align: center; margin: 6px 0 0; }
+
   /* Software update panel */
   .um-meta { margin: 0 20px 4px; display: flex; flex-direction: column; gap: 7px; }
   .um-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
@@ -3224,6 +3232,8 @@ INDEX_HTML = r"""
         <div class="acct-usage-sub" id="am-usage-sub"></div>
       </div>
       <div class="acct-grid" id="am-grid"></div>
+      <div class="acct-sec-title">Remote access</div>
+      <div class="am-bridge" id="am-bridge"></div>
       <div class="acct-sec-title">Recent activity</div>
       <ul class="acct-log" id="am-activity"><li class="muted">No activity yet</li></ul>
       <p class="acct-privacy">
@@ -6660,11 +6670,82 @@ function openAccountModal(event) {
   m.classList.add('show');
   if (_troveStatus) renderAccountModal(_troveStatus);
   refreshTroveAcct();  // pull a fresh snapshot; re-renders the panel while open
+  refreshBridge();
 }
 function closeAccountModal(event) {
   if (event && event.target && event.target.id !== 'account-modal') return;
   const m = document.getElementById('account-modal');
   if (m) m.classList.remove('show');
+  if (_bridgeTimer) { clearInterval(_bridgeTimer); _bridgeTimer = null; }
+}
+
+// ── Remote-access (bridge) UI ─────────────────────────────────────────────
+// Shows whether a hosted dashboard may control this recorder, and lets the
+// operator mint a one-time pairing code (shown here, entered in the dashboard).
+let _bridgeTimer = null, _bridgePairExp = 0;
+async function refreshBridge() {
+  const box = document.getElementById('am-bridge');
+  if (!box) return;
+  let info;
+  try { info = await (await fetch('/api/bridge/info', { cache: 'no-store' })).json(); }
+  catch (_) { info = { enabled: false }; }
+  if (_bridgeTimer) { clearInterval(_bridgeTimer); _bridgeTimer = null; }
+  if (!info.enabled) {
+    box.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'ab-off';
+    p.textContent = 'Off. A hosted dashboard can control this recorder (track models, start and stop, see status) only after you enable it on this machine with TROVE_BRIDGE=1 and pair. Your recordings never leave this device.';
+    box.appendChild(p);
+    return;
+  }
+  renderBridgeIdle(box);
+}
+function renderBridgeIdle(box) {
+  box.innerHTML = '';
+  const row = document.createElement('div'); row.className = 'ab-row';
+  const pair = document.createElement('button'); pair.className = 'primary xs'; pair.textContent = 'Pair a dashboard';
+  pair.onclick = pairBridge;
+  const unpair = document.createElement('button'); unpair.className = 'ghost xs'; unpair.textContent = 'Unpair all';
+  unpair.onclick = unpairBridge;
+  row.appendChild(pair); row.appendChild(unpair);
+  box.appendChild(row);
+  const note = document.createElement('p'); note.className = 'ab-note';
+  note.textContent = 'Control and status only, over a local connection. The dashboard needs a one-time code from this screen; media is never sent.';
+  box.appendChild(note);
+}
+async function pairBridge() {
+  const box = document.getElementById('am-bridge');
+  try {
+    const r = await fetch('/api/bridge/pair/begin', { method: 'POST' });
+    const d = await r.json();
+    if (!d.code) { toast('Could not start pairing', 'error'); return; }
+    _bridgePairExp = Date.now() + (d.expires_in || 300) * 1000;
+    box.innerHTML = '';
+    const code = document.createElement('div'); code.className = 'ab-code'; code.id = 'ab-code'; code.textContent = d.code;
+    const exp = document.createElement('p'); exp.className = 'ab-exp'; exp.id = 'ab-exp';
+    const note = document.createElement('p'); note.className = 'ab-note';
+    note.textContent = 'Enter this code in your dashboard to pair it with this recorder. It expires shortly and works once.';
+    const row = document.createElement('div'); row.className = 'ab-row'; row.style.marginTop = '10px';
+    const done = document.createElement('button'); done.className = 'ghost xs'; done.textContent = 'Done'; done.onclick = () => refreshBridge();
+    row.appendChild(done);
+    box.appendChild(code); box.appendChild(exp); box.appendChild(note); box.appendChild(row);
+    const tick = () => {
+      const left = Math.max(0, Math.round((_bridgePairExp - Date.now()) / 1000));
+      const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, '0');
+      exp.textContent = left > 0 ? ('Expires in ' + mm + ':' + ss) : 'Expired';
+      if (left <= 0 && _bridgeTimer) { clearInterval(_bridgeTimer); _bridgeTimer = null; refreshBridge(); }
+    };
+    tick();
+    if (_bridgeTimer) clearInterval(_bridgeTimer);
+    _bridgeTimer = setInterval(tick, 1000);
+  } catch (e) { toast('Pairing failed: ' + e.message, 'error'); }
+}
+async function unpairBridge() {
+  try {
+    await fetch('/api/bridge/unpair', { method: 'POST' });
+    toast('All dashboards unpaired', 'info');
+    refreshBridge();
+  } catch (e) { toast('Could not unpair: ' + e.message, 'error'); }
 }
 function renderAccountModal(s) {
   s = s || { available: false, connected: false };
@@ -7274,6 +7355,269 @@ try:
     _get_update_manager().start()
 except Exception as _exc:  # noqa: BLE001
     logging.getLogger("webui").debug(f"[trove] update manager start skipped: {_exc!r}")
+
+
+# ===========================================================================
+#  Remote-control bridge (hosted dashboard <-> local agent), spec §ARCHITECTURE.
+#  Lets a dashboard the USER controls (e.g. app.trove.com, in their own browser)
+#  drive THIS local recorder for CONTROL + STATUS ONLY. Media never leaves the
+#  device: the bridge can track/untrack a model, start/stop it, and read status,
+#  nothing else -- no file paths, no recordings, no secrets.
+#
+#  Hardened and OFF by default (enable with TROVE_BRIDGE=1). Layers of defence:
+#   * explicit opt-in;
+#   * a one-time PAIRING CODE shown only in this LOCAL UI, that the dashboard
+#     must echo back (proves the user has local access) to get a token;
+#   * an Origin allowlist (TROVE_BRIDGE_ORIGINS, default app.trove.com) enforced
+#     on every call + CORS preflight;
+#   * a Host check (must be 127.0.0.1/localhost) that defeats DNS-rebinding;
+#   * a signed, origin-bound, expiring token on every control call;
+#   * pairing-code attempt limiting + expiry; "unpair" rotates the secret.
+# ===========================================================================
+import hmac as _hmac
+import hashlib as _hashlib
+import secrets as _secrets
+import base64 as _b64
+
+_BRIDGE_SECRET = _secrets.token_bytes(32)  # per-process; a restart forces re-pair
+_BRIDGE_LOCK = threading.RLock()
+_bridge_pairing = {"code": None, "exp": 0.0, "attempts": 0}
+
+
+def _bridge_enabled():
+    return (os.environ.get("TROVE_BRIDGE", "") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _bridge_allowed_origins():
+    raw = os.environ.get("TROVE_BRIDGE_ORIGINS", "https://app.trove.com")
+    return {o.strip().rstrip("/") for o in raw.split(",") if o.strip()}
+
+
+def _bridge_host_ok():
+    host = (request.host or "").split(":")[0].lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _bridge_origin_ok(origin):
+    return bool(origin) and origin.rstrip("/") in _bridge_allowed_origins()
+
+
+def _bridge_is_local(origin):
+    """Same-origin as this recorder (the local UI). Used for code generation."""
+    return (not origin) or origin.rstrip("/") == request.host_url.rstrip("/")
+
+
+def _bb64u(b):
+    return _b64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def _bb64u_dec(s):
+    return _b64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _bridge_make_token(origin, ttl=12 * 3600):
+    payload = json.dumps({"o": origin.rstrip("/"), "e": int(time.time() + ttl)},
+                         separators=(",", ":")).encode()
+    with _BRIDGE_LOCK:
+        secret = _BRIDGE_SECRET
+    sig = _hmac.new(secret, payload, _hashlib.sha256).digest()
+    return _bb64u(payload) + "." + _bb64u(sig)
+
+
+def _bridge_verify_token(token, origin):
+    try:
+        p_b64, s_b64 = (token or "").split(".", 1)
+        payload = _bb64u_dec(p_b64)
+        sig = _bb64u_dec(s_b64)
+    except Exception:  # noqa: BLE001
+        return False
+    with _BRIDGE_LOCK:
+        secret = _BRIDGE_SECRET
+    if not _hmac.compare_digest(sig, _hmac.new(secret, payload, _hashlib.sha256).digest()):
+        return False
+    try:
+        data = json.loads(payload)
+    except Exception:  # noqa: BLE001
+        return False
+    return int(data.get("e", 0)) >= int(time.time()) and data.get("o") == (origin or "").rstrip("/")
+
+
+def _bridge_guard(require_token=True):
+    """Common gate for cross-origin bridge calls. Returns (origin, err_or_None)."""
+    if not _bridge_enabled():
+        return None, (jsonify({"error": "bridge_disabled"}), 403)
+    if not _bridge_host_ok():
+        return None, (jsonify({"error": "bad_host"}), 403)
+    origin = request.headers.get("Origin", "")
+    if not _bridge_origin_ok(origin):
+        return None, (jsonify({"error": "origin_not_allowed"}), 403)
+    if require_token and not _bridge_verify_token(request.headers.get("X-Trove-Bridge", ""), origin):
+        return origin, (jsonify({"error": "unpaired"}), 401)
+    return origin, None
+
+
+@app.after_request
+def _bridge_cors_after(resp):
+    """Attach CORS headers to bridge responses for allowed origins only (so the
+    preflight passes and the dashboard can read responses). Everything else is
+    unaffected -- same-origin like before."""
+    try:
+        if request.path.startswith("/api/bridge/"):
+            origin = request.headers.get("Origin", "")
+            if _bridge_enabled() and _bridge_origin_ok(origin):
+                resp.headers["Access-Control-Allow-Origin"] = origin
+                resp.headers["Vary"] = "Origin"
+                resp.headers["Access-Control-Allow-Headers"] = "content-type, x-trove-bridge"
+                resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+                resp.headers["Access-Control-Max-Age"] = "600"
+    except Exception:  # noqa: BLE001
+        pass
+    return resp
+
+
+@app.route("/api/bridge/info")
+def api_bridge_info():
+    """Local UI: whether the bridge is on, its allowed origins, and any pairing
+    in progress. Not a control endpoint; safe to read same-origin."""
+    now = time.time()
+    with _BRIDGE_LOCK:
+        active = bool(_bridge_pairing["code"] and _bridge_pairing["exp"] > now)
+        exp = _bridge_pairing["exp"] if active else None
+    return jsonify({
+        "enabled": _bridge_enabled(),
+        "origins": sorted(_bridge_allowed_origins()) if _bridge_enabled() else [],
+        "pairing_active": active,
+        "pairing_expires_at": exp,
+    })
+
+
+@app.route("/api/bridge/pair/begin", methods=["POST"])
+def api_bridge_pair_begin():
+    """Local UI only: mint a one-time pairing code to show on THIS machine. A
+    remote page cannot call this (its Origin would not match ours)."""
+    if not _bridge_enabled():
+        return jsonify({"error": "bridge_disabled"}), 403
+    if not _bridge_is_local(request.headers.get("Origin")):
+        return jsonify({"error": "local_only"}), 403
+    code = ("".join(_secrets.choice("0123456789") for _ in range(3)) + "-" +
+            "".join(_secrets.choice("0123456789") for _ in range(3)))
+    with _BRIDGE_LOCK:
+        _bridge_pairing.update(code=code, exp=time.time() + 300, attempts=0)
+    return jsonify({"code": code, "expires_at": time.time() + 300, "expires_in": 300})
+
+
+@app.route("/api/bridge/pair", methods=["POST"])
+def api_bridge_pair():
+    """Dashboard (cross-origin): submit the code shown locally -> signed token."""
+    if not _bridge_enabled():
+        return jsonify({"error": "bridge_disabled"}), 403
+    if not _bridge_host_ok():
+        return jsonify({"error": "bad_host"}), 403
+    origin = request.headers.get("Origin", "")
+    if not _bridge_origin_ok(origin):
+        return jsonify({"error": "origin_not_allowed"}), 403
+    code = str((request.get_json(silent=True) or {}).get("code", "")).strip()
+    with _BRIDGE_LOCK:
+        cur = _bridge_pairing
+        if not cur["code"] or cur["exp"] < time.time():
+            return jsonify({"error": "no_active_pairing"}), 400
+        if cur["attempts"] >= 5:
+            cur["code"] = None
+            return jsonify({"error": "too_many_attempts"}), 429
+        if not _hmac.compare_digest(code, cur["code"]):
+            cur["attempts"] += 1
+            return jsonify({"error": "bad_code"}), 401
+        cur.update(code=None, exp=0.0, attempts=0)  # consume
+    return jsonify({"ok": True, "token": _bridge_make_token(origin), "expires_in": 12 * 3600})
+
+
+@app.route("/api/bridge/unpair", methods=["POST"])
+def api_bridge_unpair():
+    """Local UI only: rotate the bridge secret so every paired dashboard must
+    re-pair (a local 'revoke all')."""
+    global _BRIDGE_SECRET
+    if not _bridge_enabled():
+        return jsonify({"error": "bridge_disabled"}), 403
+    if not _bridge_is_local(request.headers.get("Origin")):
+        return jsonify({"error": "local_only"}), 403
+    with _BRIDGE_LOCK:
+        _BRIDGE_SECRET = _secrets.token_bytes(32)
+        _bridge_pairing.update(code=None, exp=0.0, attempts=0)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/bridge/status")
+def api_bridge_status():
+    """Paired dashboard: control-safe status. Model usernames/sites/state only --
+    never file paths, media, or the recovery phrase."""
+    _origin, err = _bridge_guard()
+    if err:
+        return err
+    summary, models, sites = {}, [], []
+    try:
+        if _live:
+            summary = _live.live_summary()
+            snap = _live_snapshot_cached()
+            for m in (snap.get("models") or []):
+                models.append({
+                    "username": m.get("username"), "site": m.get("site"),
+                    "status": m.get("status"), "running": m.get("running"),
+                })
+            try:
+                sites = [s.get("name") for s in (_live.list_sites() or []) if s.get("name")]
+            except Exception:  # noqa: BLE001
+                sites = []
+    except Exception:  # noqa: BLE001
+        pass
+    account = None
+    try:
+        import trove_link
+        st = trove_link.get_link().status()
+        account = {"tier": st.get("tier"), "paid": st.get("paid"),
+                   "account_masked": st.get("account_masked")}
+    except Exception:  # noqa: BLE001
+        pass
+    return jsonify({"ok": True, "agent": {"version": TROVE_APP_VERSION},
+                    "summary": summary, "models": models, "sites": sites, "account": account})
+
+
+def _bridge_model_action(method_name):
+    _origin, err = _bridge_guard()
+    if err:
+        return err
+    if not _live:
+        return jsonify({"error": "live_unavailable"}), 503
+    body = request.get_json(silent=True) or {}
+    username, site = str(body.get("username", "")), str(body.get("site", ""))
+    try:
+        fn = getattr(_live, method_name)
+        if method_name == "add_model":
+            r = fn(username, site, room_id=body.get("room_id") or None)
+        else:
+            r = fn(username, site)
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "result": r})
+
+
+@app.route("/api/bridge/model/add", methods=["POST"])
+def api_bridge_model_add():
+    return _bridge_model_action("add_model")
+
+
+@app.route("/api/bridge/model/remove", methods=["POST"])
+def api_bridge_model_remove():
+    return _bridge_model_action("remove_model")
+
+
+@app.route("/api/bridge/model/start", methods=["POST"])
+def api_bridge_model_start():
+    return _bridge_model_action("start_model")
+
+
+@app.route("/api/bridge/model/stop", methods=["POST"])
+def api_bridge_model_stop():
+    return _bridge_model_action("stop_model")
 
 
 @app.route("/unlock", methods=["GET", "POST"])

@@ -637,6 +637,13 @@ footer a:hover { color: var(--text); }
    account key (TroveUI.reflectAuth toggles body.signed-in). */
 .header-nav a.nav-download { display: none; }
 body.signed-in .header-nav a.nav-download { display: block; }
+.header-nav a.nav-remote { display: none; }
+body.signed-in .header-nav a.nav-remote { display: block; }
+
+/* Remote-control dashboard: track-a-model row */
+.rc-add-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.rc-add-row input, .rc-add-row select { flex: 1 1 140px; min-width: 0; }
+.rc-add-row button { flex: 0 0 auto; }
 
 /* Status-page CTA card (a card that is a link). */
 a.dl-cta {

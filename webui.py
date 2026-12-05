@@ -1980,6 +1980,27 @@ INDEX_HTML = r"""
   :root[data-theme="light"] .theme-toggle .moon { display: block; }
   :root[data-theme="light"] .theme-toggle .sun  { display: none; }
 
+  /* Trove account chip: ties this recorder to its anonymous on-device account.
+     Reads /api/trove/status; shows tier + masked id only (never the full id or
+     the recovery phrase). Links to the account site on :8900. */
+  .trove-acct {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: var(--r-pill);
+    background: var(--bg-3); border: 1px solid var(--border);
+    color: var(--text-2); font-size: 12px; font-weight: 500;
+    text-decoration: none; white-space: nowrap; flex: 0 0 auto;
+    transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  }
+  .trove-acct:hover { color: var(--text); border-color: var(--border-2); }
+  .trove-acct .ic { width: 14px; height: 14px; opacity: .8; }
+  .trove-acct-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--text-3); }
+  .trove-acct.is-free  .trove-acct-dot { background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
+  .trove-acct.is-paid  .trove-acct-dot { background: var(--good);   box-shadow: 0 0 8px color-mix(in srgb, var(--good) 50%, transparent); }
+  .trove-acct.is-error .trove-acct-dot { background: var(--bad); }
+  .trove-acct-tier { font-weight: 600; color: var(--text); }
+  .trove-acct-id { color: var(--text-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: -.2px; }
+  @media (max-width: 720px) { .trove-acct-id { display: none; } }
+
   /* Disk / Storage */
   .drive-bar {
     display: flex; height: 22px; border-radius: 6px; overflow: hidden;
@@ -6124,9 +6145,49 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ── Trove account chip ───────────────────────────────────────────────────
+// Reads the masked, UI-safe link status from /api/trove/status and reflects it
+// in the header chip. Never renders the full account id or recovery phrase.
+async function refreshTroveAcct() {
+  const el = document.getElementById('trove-acct');
+  if (!el) return;
+  const tierEl = document.getElementById('trove-acct-tier');
+  const idEl = document.getElementById('trove-acct-id');
+  let s;
+  try {
+    const r = await fetch('/api/trove/status', { cache: 'no-store' });
+    s = await r.json();
+  } catch (_) {
+    s = { available: false, connected: false, last_error: 'unreachable' };
+  }
+  el.classList.remove('is-free', 'is-paid', 'is-error');
+  let tier, tip;
+  if (!s || s.available === false) {
+    tier = 'Offline'; el.classList.add('is-error');
+    tip = 'Trove account link unavailable' + (s && s.last_error ? ': ' + s.last_error : '');
+  } else if (s.paid) {
+    tier = 'Paid'; el.classList.add('is-paid');
+    tip = 'Paid account, unlimited recording' + (s.paid_expiry ? '' : '');
+  } else if (s.connected) {
+    tier = 'Free'; el.classList.add('is-free');
+    const rem = (s.free_remaining != null && s.free_limit != null)
+      ? s.free_remaining + '/' + s.free_limit + ' sessions left' : 'Free pass';
+    tip = rem + ', 1h cap per session';
+  } else {
+    tier = 'Offline'; el.classList.add('is-error');
+    tip = 'Not connected to the Trove account service' + (s.last_error ? ': ' + s.last_error : '');
+  }
+  if (tierEl) tierEl.textContent = tier;
+  if (idEl) idEl.textContent = s && s.account_masked ? s.account_masked : '';
+  el.setAttribute('data-tip', tip);
+  el.hidden = false;
+}
+
 // ── Initial load + polling ───────────────────────────────────────────────
 (async () => {
   buildBookmarklet();
+  refreshTroveAcct();
+  setInterval(refreshTroveAcct, 30000);
   // Mark the default sort chips active so the current sort is always visible.
   try {
     document.querySelectorAll('.chip[data-sort]').forEach(el => el.classList.toggle('active', el.dataset.sort === _liveSort));

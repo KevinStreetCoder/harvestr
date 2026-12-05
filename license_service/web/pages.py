@@ -80,15 +80,52 @@ _FAVICON = (
 
 _THEME_SCRIPT = """
 <script>
+  // Apply theme, accent pack and language BEFORE first paint (no flash).
   (function () {
+    var root = document.documentElement;
     try {
       var t = localStorage.getItem('harvestr-theme');
       if (t !== 'light' && t !== 'dark') t = 'dark';
-      document.documentElement.setAttribute('data-theme', t);
-    } catch (_) { document.documentElement.setAttribute('data-theme', 'dark'); }
+      root.setAttribute('data-theme', t);
+    } catch (_) { root.setAttribute('data-theme', 'dark'); }
+    try {
+      var p = localStorage.getItem('trove-pack');
+      if (p === 'teal' || p === 'rose') root.setAttribute('data-pack', p);
+    } catch (_) {}
+    try {
+      var l = localStorage.getItem('trove-lang');
+      if (l) root.setAttribute('lang', l);
+    } catch (_) {}
   })();
 </script>
 """
+
+# Appearance + language controls (persisted client-side; see trove-i18n.js and
+# TroveUI.setPack). Kept compact; they wrap under the nav on narrow screens.
+_PREFS = (
+    '<div class="hdr-prefs">'
+    '<label class="hdr-select-wrap" aria-label="Language">'
+    '<span class="hdr-select-ic" aria-hidden="true">'
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/>'
+    '<line x1="2" y1="12" x2="22" y2="12"/>'
+    '<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>'
+    '</span>'
+    '<select id="lang-select" class="hdr-select" aria-label="Language">'
+    '<option value="en">EN</option><option value="es">ES</option></select></label>'
+    '<label class="hdr-select-wrap" aria-label="Theme pack">'
+    '<span class="hdr-select-ic" aria-hidden="true">'
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/>'
+    '<circle cx="17.5" cy="10.5" r="2.5"/><circle cx="8.5" cy="7.5" r="2.5"/>'
+    '<circle cx="6.5" cy="12.5" r="2.5"/>'
+    '<path d="M12 2a10 10 0 1 0 0 20 2 2 0 0 0 2-2 2 2 0 0 1 2-2h1a4 4 0 0 0 4-4 10 10 0 0 0-9-10z"/></svg>'
+    '</span>'
+    '<select id="pack-select" class="hdr-select" aria-label="Theme pack">'
+    '<option value="default">Gold</option><option value="teal">Teal</option>'
+    '<option value="rose">Rose</option></select></label>'
+    '</div>'
+)
 
 _FONTS = """
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
@@ -114,7 +151,7 @@ _THEME_TOGGLE = (
 # holds an account key. Account presence is a local, client-only signal.
 _ACCT_CHIP = (
     '<a class="acct-chip hidden" id="acct-chip" href="/account" aria-label="Your account">'
-    '<span class="dot"></span><span>Signed in</span></a>'
+    '<span class="dot"></span><span data-i18n="chip.signedin">Signed in</span></a>'
 )
 
 # ── Inline icon set (stroke SVG on currentColor; never emoji/glyphs) ──────────
@@ -157,14 +194,14 @@ def _nav(active: str) -> str:
     items = [("/", "Home", "home"), ("/account", "Account", "account"),
              ("/upgrade", "Pricing", "upgrade")]
     links = "".join(
-        f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
+        f'<a href="{href}" class="{"active" if key == active else ""}" data-i18n="nav.{key}">{label}</a>'
         for href, label, key in items
     )
     # "Download" only shows once this device holds an account key. It is always in
     # the markup (server has no auth signal) and revealed by TroveUI.reflectAuth()
     # toggling body.signed-in; see the `.nav-download` rule in trove.css.
     dl_cls = "nav-download" + (" active" if active == "download" else "")
-    download = f'<a href="/download" class="{dl_cls}">Download</a>'
+    download = f'<a href="/download" class="{dl_cls}" data-i18n="nav.download">Download</a>'
     return f'<nav class="header-nav">{links}{download}</nav>'
 
 
@@ -194,11 +231,13 @@ def _shell(*, title: str, body: str, active: str, scripts: str = "", extra_head:
   <div class="header-spacer"></div>
   {_nav(active)}
   {_ACCT_CHIP}
+  {_PREFS}
   {_THEME_TOGGLE}
 </header>
 {body}
 <div id="toast-stack"></div>
 <script src="{_sv('/static/trove-ui.js')}"></script>
+<script src="{_sv('/static/trove-i18n.js')}"></script>
 {scripts}
 </body>
 </html>"""
@@ -447,32 +486,32 @@ def account_page() -> str:
 
   <!-- NEW ACCOUNT / WELCOME -->
   <section id="view-welcome" class="hidden">
-    <h2 class="page-title">Your anonymous account</h2>
+    <h2 class="page-title" data-i18n="acct.welcome.title">Your anonymous account</h2>
     <p class="page-sub">No email, no card. One key pair, generated in your browser. The private key
        never leaves this device.</p>
     <div class="card onboard-primary">
       <div class="onboard-head">
         <span class="onboard-ic"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
         <div>
-          <h2>Create a new account</h2>
+          <h2 data-i18n="acct.create.title">Create a new account</h2>
           <p class="sub">We generate a key pair locally and show you a 24 word recovery phrase once.
              That phrase is the only way back in.</p>
         </div>
       </div>
-      <label class="field" style="margin-top:14px"><span>Referral code (optional)</span>
+      <label class="field" style="margin-top:14px"><span data-i18n="acct.referral.field">Referral code (optional)</span>
         <input id="referral-code-input" type="text" placeholder="e.g. RSU9M3DH48" spellcheck="false"
                autocomplete="off" maxlength="24" style="text-transform:uppercase"/>
       </label>
       <p class="sub" style="margin:-6px 0 0">Have a friend's code? Enter it to start with bonus free sessions. No code needed to sign up.</p>
-      <button class="primary lg block" id="btn-create" style="margin-top:14px">Create my anonymous account</button>
+      <button class="primary lg block" id="btn-create" style="margin-top:14px" data-i18n="acct.create.btn">Create my anonymous account</button>
     </div>
     <div class="card">
-      <h2>Recover an existing account</h2>
+      <h2 data-i18n="acct.recover.title">Recover an existing account</h2>
       <p class="sub">Paste your 24 word recovery phrase to load your account on this device.</p>
       <label class="field"><span>Recovery phrase</span>
         <textarea id="recover-phrase" placeholder="word1 word2 word3 ..." spellcheck="false"></textarea>
       </label>
-      <button class="ghost block" id="btn-recover">Recover account</button>
+      <button class="ghost block" id="btn-recover" data-i18n="acct.recover.btn">Recover account</button>
     </div>
   </section>
 
@@ -504,8 +543,8 @@ def account_page() -> str:
   <!-- STATUS -->
   <section id="view-status" class="hidden">
     <div class="row between" style="margin-bottom:6px">
-      <h2 class="page-title" style="margin:0">Account status</h2>
-      <button class="ghost xs" id="btn-signout">Sign out</button>
+      <h2 class="page-title" style="margin:0" data-i18n="acct.status.title">Account status</h2>
+      <button class="ghost xs" id="btn-signout" data-i18n="acct.signout">Sign out</button>
     </div>
     <p class="page-sub">This device holds your key. These numbers come straight from the metering
        service.</p>
@@ -523,7 +562,7 @@ def account_page() -> str:
     <a class="card dl-cta" href="/download">
       <span class="dl-cta-ic">""" + _ic("download") + """</span>
       <span class="dl-cta-text">
-        <strong>Get the Trove app</strong>
+        <strong data-i18n="acct.getapp.title">Get the Trove app</strong>
         <span>Download the recorder and run it on your machine. Your anonymous license activates it.</span>
       </span>
       <span class="dl-cta-arrow">""" + _ic("arrow", "", "2.4") + """</span>
@@ -548,7 +587,7 @@ def account_page() -> str:
 
     <div class="card" id="card-devices" style="display:none">
       <div class="row between" style="margin-bottom:4px">
-        <h2 style="margin:0">Devices</h2>
+        <h2 style="margin:0" data-i18n="acct.devices.title">Devices</h2>
         <span class="pill" id="dev-count"></span>
       </div>
       <p class="sub">Your paid plan runs the recorder on up to <span id="dev-max">2</span> machines at once. Deactivate one to free a slot for another.</p>
@@ -556,7 +595,7 @@ def account_page() -> str:
     </div>
 
     <div class="card" id="card-referral" style="display:none">
-      <h2>Invite a friend</h2>
+      <h2 data-i18n="acct.referral.title">Invite a friend</h2>
       <p class="sub">Share your code. When a new account redeems it at signup, you both get <span id="ref-bonus">3</span> bonus free sessions. This is an account code only, it never shares any recordings or activity.</p>
       <div class="ref-row">
         <code class="ref-code mono" id="ref-code">----------</code>
@@ -566,8 +605,8 @@ def account_page() -> str:
     </div>
 
     <div class="row">
-      <button class="ghost" id="btn-refresh">Refresh</button>
-      <a class="btn primary" id="btn-upgrade" href="/upgrade" style="margin-left:auto">Upgrade</a>
+      <button class="ghost" id="btn-refresh" data-i18n="acct.refresh">Refresh</button>
+      <a class="btn primary" id="btn-upgrade" href="/upgrade" style="margin-left:auto" data-i18n="acct.upgrade">Upgrade</a>
     </div>
   </section>
 </main>

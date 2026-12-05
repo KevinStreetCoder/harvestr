@@ -65,6 +65,15 @@
 }
 @media (max-width: 600px) { :root { --fs-2xl: 22px; --fs-xl: 19px; } }
 
+/* ── Theme packs ─────────────────────────────────────────────────────────
+   An accent palette layered on top of the light/dark base. Only the accent
+   tokens change (flat, no gradients); --ring follows --accent automatically.
+   The light variants are more specific so they win over the base light theme. */
+:root[data-pack="teal"] { --accent: #4fa396; --accent-2: #3d8276; --accent-contrast: #06201c; }
+:root[data-theme="light"][data-pack="teal"] { --accent: #2c7a6e; --accent-2: #225d53; --accent-contrast: #ffffff; }
+:root[data-pack="rose"] { --accent: #d67a9b; --accent-2: #bb5e80; --accent-contrast: #2a0a16; }
+:root[data-theme="light"][data-pack="rose"] { --accent: #b03a68; --accent-2: #933055; --accent-contrast: #ffffff; }
+
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; max-width: 100%; overflow-x: hidden; }
 img, svg, video, canvas { max-width: 100%; }
@@ -127,6 +136,25 @@ header {
 .theme-toggle .sun  { display: block; }
 :root[data-theme="light"] .theme-toggle .moon { display: block; }
 :root[data-theme="light"] .theme-toggle .sun  { display: none; }
+
+/* Language + theme-pack pickers (compact, native selects with a leading icon). */
+.hdr-prefs { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.hdr-select-wrap {
+  display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 8px 0 9px;
+  background: var(--bg-3); border: 1px solid var(--border-2); border-radius: var(--r-md);
+  color: var(--text-2); cursor: pointer; transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.hdr-select-wrap:hover { color: var(--text); }
+.hdr-select-ic { display: inline-flex; }
+.hdr-select-ic svg { width: 15px; height: 15px; display: block; }
+.hdr-select {
+  appearance: none; -webkit-appearance: none; background: transparent; border: none;
+  color: var(--text); font: 600 12px var(--font-body); cursor: pointer; padding: 0 2px;
+  outline: none;
+}
+.hdr-select:focus-visible { box-shadow: 0 0 0 3px var(--ring); border-radius: 3px; }
+.hdr-select option { background: var(--bg-2); color: var(--text); }
+@media (max-width: 760px) { .hdr-prefs { order: 4; } }
 
 /* ── Layout ──────────────────────────────────────────────────────────── */
 .container { max-width: 1120px; margin: 0 auto; padding: 24px; }

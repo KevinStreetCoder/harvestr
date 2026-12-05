@@ -63,6 +63,22 @@
     setTheme(cur === "light" ? "dark" : "light");
   }
 
+  // Theme packs: an accent palette on top of the light/dark base. Tokens only
+  // (no gradients); "default" clears the override. Persisted in localStorage.
+  const PACKS = ["default", "teal", "rose"];
+  function getPack() {
+    try { const p = localStorage.getItem("trove-pack"); if (PACKS.indexOf(p) >= 0) return p; } catch (_) {}
+    return "default";
+  }
+  function setPack(p) {
+    if (PACKS.indexOf(p) < 0) p = "default";
+    try { localStorage.setItem("trove-pack", p); } catch (_) {}
+    if (p === "default") document.documentElement.removeAttribute("data-pack");
+    else document.documentElement.setAttribute("data-pack", p);
+    const sel = document.getElementById("pack-select");
+    if (sel && sel.value !== p) sel.value = p;
+  }
+
   // ── Button busy / done (inline spinner + flash) ─────────────────────────
   function btnBusy(btn) {
     if (!btn) return () => {};
@@ -127,5 +143,14 @@
   }
   document.addEventListener("DOMContentLoaded", reflectAuth);
 
-  window.TroveUI = { icon, toast, setTheme, toggleTheme, btnBusy, fmtWhen, fmtDuration, escapeHtml, copyText, reflectAuth, isSignedIn };
+  window.TroveUI = { icon, toast, setTheme, toggleTheme, setPack, getPack, btnBusy, fmtWhen, fmtDuration, escapeHtml, copyText, reflectAuth, isSignedIn };
+
+  // Wire the theme-pack picker + keep the select in sync on load.
+  document.addEventListener("DOMContentLoaded", () => {
+    const sel = document.getElementById("pack-select");
+    if (sel) {
+      sel.value = getPack();
+      sel.addEventListener("change", (e) => setPack(e.target.value));
+    }
+  });
 })();

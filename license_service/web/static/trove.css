@@ -297,6 +297,17 @@ td.mono, th.mono { font-family: var(--font-mono); font-size: 11.5px; color: var(
 .dev-row .dev-off { flex: 0 0 auto; color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
 .dev-row .dev-off:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); }
 .dev-empty { padding: 14px 4px; font-size: 13px; color: var(--text-3); text-align: center; }
+
+/* ── Referral code ───────────────────────────────────────────────────── */
+.ref-row { display: flex; align-items: stretch; gap: 8px; margin-top: 4px; }
+.ref-code {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center;
+  padding: 9px 14px; border: 1px solid var(--border-2); border-radius: var(--r-md);
+  background: var(--bg); color: var(--accent); font-size: 16px; font-weight: 600;
+  letter-spacing: 2px; overflow-x: auto; white-space: nowrap;
+}
+.ref-row .btn, .ref-row button { flex: 0 0 auto; }
+.ref-stat { margin: 10px 0 0; font-size: 12.5px; color: var(--text-3); }
 @media (max-width: 480px) {
   .dev-row { flex-wrap: wrap; }
   .dev-row .dev-off { width: 100%; justify-content: center; }

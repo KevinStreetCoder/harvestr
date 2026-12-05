@@ -36,12 +36,16 @@ def _window_reset_at(store: Store, account_id: str, window_start: int, window_se
 
 
 def free_limit_for(account_row, settings) -> int:
-    """The effective free session limit: a per-account admin override, else the
-    service-wide default (spec §5). A negative override is treated as 0."""
+    """The effective free session limit (spec §5, §6.2).
+
+    Base is the per-account admin override, else the service-wide default (a
+    negative override is treated as 0). Referral bonus sessions are *additive* on
+    top, so a redeemed referral and an admin override compose instead of one
+    clobbering the other."""
     override = account_row.get("free_limit_override")
-    if override is None:
-        return settings.free_session_limit
-    return max(0, int(override))
+    base = settings.free_session_limit if override is None else max(0, int(override))
+    bonus = max(0, int(account_row.get("bonus_sessions") or 0))
+    return base + bonus
 
 
 def decide_start(store: Store, account_row, *, now: int, settings) -> StartDecision:

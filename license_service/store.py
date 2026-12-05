@@ -177,6 +177,114 @@ class Store:
             )
         return int(result.rowcount or 0)
 
+    # --- referral program (account growth, spec §6.2) ---------------------
+    # Codes are opaque and random; redemptions grant bonus free sessions only.
+    # Nothing here touches recordings or any content -- it is purely an
+    # account-growth code, and stays zero-PII (random codes + integer counters).
+
+    def get_or_create_referral_code(self, account_id: str, gen) -> Optional[str]:
+        """Return this account's referral code, generating a unique one if absent.
+
+        ``gen`` is a no-arg callable returning a candidate code; we retry on the
+        rare collision. Returns None if the account does not exist."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                select(accounts.c.referral_code).where(accounts.c.account_id == account_id)
+            ).first()
+            if row is None:
+                return None
+            if row[0]:
+                return row[0]
+            for _ in range(10):
+                code = gen()
+                clash = conn.execute(
+                    select(accounts.c.account_id).where(accounts.c.referral_code == code)
+                ).first()
+                if clash is not None:
+                    continue
+                conn.execute(
+                    accounts.update()
+                    .where(accounts.c.account_id == account_id)
+                    .values(referral_code=code)
+                )
+                return code
+        raise RuntimeError("could not allocate a unique referral code")
+
+    def redeem_referral(
+        self,
+        redeemer_id: str,
+        code: str,
+        *,
+        redeem_bonus: int,
+        referrer_bonus: int,
+        referrer_cap: int,
+        now: int,
+    ) -> dict:
+        """Redeem a referral code for ``redeemer_id`` (atomic, idempotent).
+
+        Guards (all server-side): one redeem per account ever (``referred_by`` is
+        set once), self-referral blocked, unknown code rejected. On success grants
+        the redeemer ``redeem_bonus`` bonus sessions and the referrer
+        ``referrer_bonus`` (until the referrer hits ``referrer_cap`` redemptions).
+        Returns a ``{status: ...}`` dict the caller maps to an HTTP response."""
+        code = (code or "").strip().upper()
+        if not code:
+            return {"status": "invalid_code"}
+        with self.engine.begin() as conn:
+            redeemer = conn.execute(
+                select(accounts).where(accounts.c.account_id == redeemer_id)
+            ).first()
+            if redeemer is None:
+                return {"status": "redeemer_missing"}
+            redeemer = dict(redeemer._mapping)
+            if redeemer.get("referred_by"):
+                return {"status": "already_redeemed", "referred_by": redeemer["referred_by"]}
+            ref = conn.execute(
+                select(accounts).where(accounts.c.referral_code == code)
+            ).first()
+            if ref is None:
+                return {"status": "invalid_code"}
+            ref = dict(ref._mapping)
+            if ref["account_id"] == redeemer_id:
+                return {"status": "self_referral"}
+            # Set referred_by only if still NULL -- the idempotency guard against a
+            # concurrent double-redeem (mirrors the invoice grant guard).
+            res = conn.execute(
+                accounts.update()
+                .where(
+                    accounts.c.account_id == redeemer_id,
+                    accounts.c.referred_by.is_(None),
+                )
+                .values(
+                    referred_by=code,
+                    bonus_sessions=accounts.c.bonus_sessions + int(redeem_bonus),
+                )
+            )
+            if int(res.rowcount or 0) != 1:
+                return {"status": "already_redeemed"}
+            granted_ref = 0
+            if int(ref.get("referral_count") or 0) < int(referrer_cap):
+                conn.execute(
+                    accounts.update()
+                    .where(accounts.c.account_id == ref["account_id"])
+                    .values(
+                        bonus_sessions=accounts.c.bonus_sessions + int(referrer_bonus),
+                        referral_count=accounts.c.referral_count + 1,
+                    )
+                )
+                granted_ref = int(referrer_bonus)
+            else:
+                conn.execute(
+                    accounts.update()
+                    .where(accounts.c.account_id == ref["account_id"])
+                    .values(referral_count=accounts.c.referral_count + 1)
+                )
+            return {
+                "status": "ok",
+                "redeem_bonus": int(redeem_bonus),
+                "referrer_bonus": granted_ref,
+            }
+
     # --- sessions / rolling window ----------------------------------------
 
     def count_sessions_in_window(self, account_id: str, window_start: int) -> int:

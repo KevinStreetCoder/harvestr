@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import time
 import uuid
 from dataclasses import asdict
@@ -69,6 +70,16 @@ def _mask_fp(fp: Optional[str]) -> Optional[str]:
     if len(fp) <= 12:
         return "trove:" + fp
     return f"trove:{fp[:4]}…{fp[-4:]}"
+
+
+# Referral codes use an unambiguous alphabet (no I/L/O/0/1) so they are easy to
+# read aloud and type. Random + unique -> opaque, zero-PII.
+_REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_REFERRAL_CODE_RE = re.compile(r"^[A-Z2-9]{6,24}$")
+
+
+def _gen_referral_code() -> str:
+    return "".join(secrets.choice(_REF_ALPHABET) for _ in range(10))
 
 
 def _activation_view(row: Dict[str, Any], *, current_fp: str = "") -> Dict[str, Any]:
@@ -363,6 +374,80 @@ def create_app(
             "free_slots": max(0, cfg.max_activations - remaining),
         }
 
+    # ======================================================================
+    #  Referral program (account growth ONLY, spec §6.2). An account can mint an
+    #  opaque code; a NEW account redeeming it grants both a small bonus of free
+    #  sessions. Zero-PII, idempotent (one redeem per account), self-referral
+    #  blocked. This shares NO recordings or content of any kind -- it is purely
+    #  an account-growth code.
+    # ======================================================================
+    @app.post("/referral/code")
+    async def referral_code(request: Request):
+        """Signed: return (minting on first call) this account's referral code."""
+        ctx, _body, err = await _authenticate(request)
+        if err is not None:
+            return err
+        try:
+            code = db.get_or_create_referral_code(ctx.account_id, _gen_referral_code)
+        except RuntimeError:
+            return JSONResponse(
+                status_code=503,
+                content={"error": "unavailable", "reason": "code_allocation_failed"},
+            )
+        if code is None:
+            return JSONResponse(
+                status_code=404, content={"error": "not_found", "reason": "unknown_account"}
+            )
+        acct = db.get_account(ctx.account_id)
+        return {
+            "code": code,
+            "referral_count": int((acct or {}).get("referral_count") or 0),
+            "bonus_sessions": int((acct or {}).get("bonus_sessions") or 0),
+            "referrer_bonus": cfg.referral_referrer_bonus,
+            "redeem_bonus": cfg.referral_bonus_sessions,
+        }
+
+    @app.post("/referral/redeem")
+    async def referral_redeem(request: Request):
+        """Signed: redeem a referral code for this (ideally brand-new) account."""
+        ctx, body, err = await _authenticate(request)
+        if err is not None:
+            return err
+        now = now_fn()
+        code = str(body.get("code", "")).strip().upper()
+        if not _REFERRAL_CODE_RE.match(code):
+            return JSONResponse(
+                status_code=400, content={"error": "bad_request", "reason": "invalid_code"}
+            )
+        result = db.redeem_referral(
+            ctx.account_id,
+            code,
+            redeem_bonus=cfg.referral_bonus_sessions,
+            referrer_bonus=cfg.referral_referrer_bonus,
+            referrer_cap=cfg.referral_referrer_cap,
+            now=now,
+        )
+        status = result.get("status")
+        if status == "ok":
+            acct = db.get_account(ctx.account_id)
+            snap = quota.snapshot(db, acct, now=now, settings=cfg)
+            return {
+                "ok": True,
+                "redeem_bonus": result.get("redeem_bonus", 0),
+                "bonus_sessions": int((acct or {}).get("bonus_sessions") or 0),
+                "new_limit": snap.limit,
+            }
+        reason_status = {
+            "already_redeemed": 409,
+            "invalid_code": 404,
+            "self_referral": 400,
+            "redeemer_missing": 404,
+        }.get(status, 400)
+        return JSONResponse(
+            status_code=reason_status,
+            content={"error": "referral", "reason": status or "redeem_failed"},
+        )
+
     # --- license/status ----------------------------------------------------
     @app.get("/license/status", response_model=LicenseResp)
     async def license_status(request: Request):
@@ -431,6 +516,12 @@ def create_app(
             "activations": [_activation_view(a, current_fp=current_fp) for a in acts],
             "activation_count": len(acts),
             "max_activations": cfg.max_activations,
+            # Referral program (read-only view; POST /referral/code mints a code).
+            "referral_code": acct.get("referral_code"),
+            "referred_by": acct.get("referred_by"),
+            "referral_count": int(acct.get("referral_count") or 0),
+            "bonus_sessions": int(acct.get("bonus_sessions") or 0),
+            "referral_bonus_sessions": cfg.referral_bonus_sessions,
         }
 
     # ======================================================================

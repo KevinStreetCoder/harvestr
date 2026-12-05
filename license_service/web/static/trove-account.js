@@ -66,7 +66,31 @@
     $("st-cap").textContent = fmtDuration(ov.max_session_seconds) + " per session";
     $("st-lastseen").textContent = fmtWhen(ov.last_seen);
     renderDevices(ov);
+    loadReferral(ov);
     show("view-status");
+  }
+
+  // ── Referral code (account growth only, no content sharing) ─────────────
+  let myReferralCode = null;
+  async function loadReferral(ov) {
+    const card = $("card-referral");
+    if (!card) return;
+    try {
+      const r = await window.TroveCrypto.request(account, "POST", "/referral/code");
+      if (!r.ok) { card.style.display = "none"; return; }
+      const d = r.json;
+      myReferralCode = d.code;
+      $("ref-code").textContent = d.code;
+      $("ref-bonus").textContent = d.redeem_bonus != null ? d.redeem_bonus : 3;
+      const n = d.referral_count || 0;
+      const bonus = (ov && ov.bonus_sessions) || d.bonus_sessions || 0;
+      let stat = n === 0 ? "No referrals yet." : "You have referred " + n + (n === 1 ? " account." : " accounts.");
+      if (bonus > 0) stat += " You have " + bonus + " bonus free " + (bonus === 1 ? "session" : "sessions") + ".";
+      $("ref-stat").textContent = stat;
+      card.style.display = "";
+    } catch (_) {
+      card.style.display = "none";
+    }
   }
 
   // ── Device activations (multi-device) ───────────────────────────────────
@@ -235,7 +259,23 @@
     try {
       account = pendingPhrase; pendingPhrase = null;
       saveSession(account);
-      const ov = await loadOverview();   // first signed call registers the account
+      let ov = await loadOverview();   // first signed call registers the account
+      // Optional: redeem a referral code entered at signup (new account only).
+      const codeEl = $("referral-code-input");
+      const code = codeEl ? codeEl.value.trim().toUpperCase() : "";
+      if (code) {
+        try {
+          const r = await window.TroveCrypto.request(account, "POST", "/referral/redeem", { code: code });
+          if (r.ok) {
+            toast("Referral applied, +" + (r.json.redeem_bonus || 0) + " bonus sessions", "success");
+            ov = await loadOverview();  // refresh so the bonus shows in the limit
+          } else {
+            const reason = (r.json && r.json.reason) || ("error " + r.status);
+            toast("Referral code not applied (" + reason + ")", "info");
+          }
+        } catch (_) { toast("Referral code could not be applied", "info"); }
+        if (codeEl) codeEl.value = "";
+      }
       if (ov) { toast("Account created", "success"); renderStatus(ov); }
     } catch (e) { toast("Could not register account: " + e.message, "error"); }
     finally { done(); }
@@ -281,6 +321,7 @@
     $("btn-phrase-done").addEventListener("click", (e) => doPhraseDone(e.currentTarget));
     $("btn-refresh").addEventListener("click", (e) => { const d = btnBusy(e.currentTarget); refreshStatus().finally(d); });
     $("btn-signout").addEventListener("click", signOut);
+    $("btn-copy-ref").addEventListener("click", () => myReferralCode && copyText(myReferralCode));
     boot();
   });
 })();

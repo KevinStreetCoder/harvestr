@@ -72,6 +72,12 @@ class Settings:
     # once (spec §6.2). Re-activating an already-bound device is free; a new
     # device past this count is rejected until one is deactivated.
     max_activations: int = 2
+    # Referral program (account growth only, spec §6.2): bonus free sessions for
+    # the new account that redeems a code, and a smaller bonus for the referrer,
+    # capped so codes can't be farmed without limit. Pure account perks, no money.
+    referral_bonus_sessions: int = 3
+    referral_referrer_bonus: int = 1
+    referral_referrer_cap: int = 25
     admin_token: str = ""
     log_level: str = "INFO"
     log_json: bool = True
@@ -122,6 +128,9 @@ class Settings:
             paid_term_seconds=int(os.environ.get("TROVE_PAID_TERM", str(30 * 24 * 3600))),
             request_max_skew_seconds=int(os.environ.get("TROVE_MAX_SKEW", "300")),
             max_activations=max(1, int(os.environ.get("TROVE_MAX_ACTIVATIONS", "2"))),
+            referral_bonus_sessions=max(0, int(os.environ.get("TROVE_REFERRAL_BONUS", "3"))),
+            referral_referrer_bonus=max(0, int(os.environ.get("TROVE_REFERRAL_REFERRER_BONUS", "1"))),
+            referral_referrer_cap=max(0, int(os.environ.get("TROVE_REFERRAL_REFERRER_CAP", "25"))),
             admin_token=os.environ.get("TROVE_ADMIN_TOKEN", "").strip(),
             log_level=os.environ.get("TROVE_LOG_LEVEL", "INFO"),
             log_json=os.environ.get("TROVE_LOG_JSON", "1") not in ("0", "false", "False"),

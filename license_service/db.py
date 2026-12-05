@@ -42,8 +42,20 @@ accounts = Table(
     # the global default; this lets support grant/clamp a single account). NULL
     # == use the service-wide default. Still zero-PII: it's an integer.
     Column("free_limit_override", BigInteger, nullable=True),
+    # Referral program (account growth only, spec §6.2). All opaque integers /
+    # random codes -- zero-PII, and NOTHING to do with recordings or content.
+    #   referral_code   -- this account's own shareable code (random, unique)
+    #   referred_by     -- the code this account redeemed (set once, ever)
+    #   bonus_sessions  -- extra free sessions granted by referrals (additive on
+    #                      top of the base/override free limit)
+    #   referral_count  -- how many new accounts have redeemed this account's code
+    Column("referral_code", String(24), nullable=True),
+    Column("referred_by", String(24), nullable=True),
+    Column("bonus_sessions", BigInteger, nullable=False, server_default="0"),
+    Column("referral_count", BigInteger, nullable=False, server_default="0"),
     Column("created_at", BigInteger, nullable=False),
     Column("last_seen", BigInteger, nullable=False),
+    Index("idx_accounts_referral_code", "referral_code", unique=True),
 )
 
 sessions = Table(

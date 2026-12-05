@@ -459,7 +459,12 @@ def account_page() -> str:
              That phrase is the only way back in.</p>
         </div>
       </div>
-      <button class="primary lg block" id="btn-create">Create my anonymous account</button>
+      <label class="field" style="margin-top:14px"><span>Referral code (optional)</span>
+        <input id="referral-code-input" type="text" placeholder="e.g. RSU9M3DH48" spellcheck="false"
+               autocomplete="off" maxlength="24" style="text-transform:uppercase"/>
+      </label>
+      <p class="sub" style="margin:-6px 0 0">Have a friend's code? Enter it to start with bonus free sessions. No code needed to sign up.</p>
+      <button class="primary lg block" id="btn-create" style="margin-top:14px">Create my anonymous account</button>
     </div>
     <div class="card">
       <h2>Recover an existing account</h2>
@@ -548,6 +553,16 @@ def account_page() -> str:
       </div>
       <p class="sub">Your paid plan runs the recorder on up to <span id="dev-max">2</span> machines at once. Deactivate one to free a slot for another.</p>
       <div id="dev-list" class="dev-list"></div>
+    </div>
+
+    <div class="card" id="card-referral" style="display:none">
+      <h2>Invite a friend</h2>
+      <p class="sub">Share your code. When a new account redeems it at signup, you both get <span id="ref-bonus">3</span> bonus free sessions. This is an account code only, it never shares any recordings or activity.</p>
+      <div class="ref-row">
+        <code class="ref-code mono" id="ref-code">----------</code>
+        <button class="ghost xs" id="btn-copy-ref">""" + _ic("copy") + """<span>Copy</span></button>
+      </div>
+      <p class="ref-stat" id="ref-stat"></p>
     </div>
 
     <div class="row">

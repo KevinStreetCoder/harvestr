@@ -2241,6 +2241,25 @@ INDEX_HTML = r"""
   .am-bridge .ab-code { font-family: var(--font-mono); font-size: 26px; font-weight: 700; letter-spacing: 4px; color: var(--accent); text-align: center; padding: 10px; border: 1px dashed var(--border-2); border-radius: var(--r-md); background: var(--sunken); }
   .am-bridge .ab-exp { font-size: 11.5px; color: var(--text-3); text-align: center; margin: 6px 0 0; }
 
+  /* Recording-schedules modal */
+  .sch-enforce { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); margin-bottom: 14px; }
+  .sch-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
+  .sch-switch input { width: 16px; height: 16px; accent-color: var(--accent); flex: 0 0 auto; }
+  .sch-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+  .sch-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
+  .sch-item .k { font-weight: 600; font-size: 13px; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .sch-item .w { font-size: 11.5px; color: var(--text-3); font-family: var(--font-mono); }
+  .sch-item .sp { flex: 1 1 auto; }
+  .sch-empty { font-size: 12.5px; color: var(--text-3); text-align: center; padding: 8px; }
+  .sch-form { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); display: flex; flex-direction: column; gap: 10px; }
+  .sch-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sch-row input { flex: 1 1 140px; min-width: 0; padding: 7px 10px; border: 1px solid var(--border-2); border-radius: var(--r-md); background: var(--bg); color: var(--text); font-size: 13px; }
+  .sch-days { display: flex; gap: 5px; flex-wrap: wrap; }
+  .sch-day { padding: 4px 9px; border: 1px solid var(--border-2); border-radius: var(--r-pill); background: var(--bg); color: var(--text-2); font-size: 11.5px; cursor: pointer; user-select: none; }
+  .sch-day.on { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+  .sch-time { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+  .sch-time input, .sch-time select { padding: 6px 9px; border: 1px solid var(--border-2); border-radius: var(--r-md); background: var(--bg); color: var(--text); font-size: 13px; }
+
   /* Software update panel */
   .um-meta { margin: 0 20px 4px; display: flex; flex-direction: column; gap: 7px; }
   .um-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
@@ -2519,6 +2538,10 @@ INDEX_HTML = r"""
     <button class="ghost" onclick="liveRepairAll()" data-tip="Check + repair every recording across all models">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:2px;"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
       Repair all
+    </button>
+    <button class="ghost" onclick="openSchedules()" data-tip="Per-model recording windows + quality">
+      <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+      Schedules
     </button>
     <button class="ghost" onclick="liveRefresh()" aria-label="Refresh">
       <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -3312,6 +3335,63 @@ INDEX_HTML = r"""
     </div>
     <div class="um-meta" id="um-meta"></div>
     <div class="dialog-actions" id="um-actions"></div>
+  </div>
+</div>
+
+<!-- Per-model recording schedules + quality (opt-in, non-destructive). -->
+<div class="modal-backdrop" id="schedule-modal" onclick="closeSchedules(event)"
+     role="dialog" aria-modal="true" aria-labelledby="sch-title">
+  <div class="modal-card acct-card" onclick="event.stopPropagation()" style="position:relative">
+    <button class="xs ghost acct-x" onclick="closeSchedules()" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div class="acct-head">
+      <div class="icon-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+      </div>
+      <div>
+        <h3 id="sch-title">Recording schedules</h3>
+        <p class="sub" style="margin:2px 0 0">Record each model only within its window. Opt-in and non-destructive, unscheduled models are untouched.</p>
+      </div>
+    </div>
+    <div class="acct-body">
+      <div class="sch-enforce">
+        <label class="sch-switch"><input type="checkbox" id="sch-enforce-cb" onchange="toggleEnforce()"/>
+          <span>Enforce schedules automatically</span></label>
+        <p class="sub" id="sch-enforce-note" style="margin:6px 0 0"></p>
+      </div>
+      <div class="acct-sec-title">Scheduled models</div>
+      <div id="sch-list" class="sch-list"></div>
+      <div class="acct-sec-title">Add or edit a schedule</div>
+      <div class="sch-form">
+        <div class="sch-row">
+          <input id="sch-user" type="text" placeholder="username" spellcheck="false"/>
+          <input id="sch-site" type="text" placeholder="site (e.g. Chaturbate)" spellcheck="false"/>
+        </div>
+        <label class="sch-switch"><input type="checkbox" id="sch-enabled"/><span>Schedule enabled for this model</span></label>
+        <div class="sch-days" id="sch-days"></div>
+        <div class="sch-row">
+          <label class="sch-time">From <input id="sch-start" type="time" value="20:00"/></label>
+          <label class="sch-time">To <input id="sch-end" type="time" value="02:00"/></label>
+        </div>
+        <label class="sch-time">Preferred quality
+          <select id="sch-quality">
+            <option value="">No preference</option>
+            <option value="source">Source</option>
+            <option value="best">Best</option>
+            <option value="1080p">1080p</option>
+            <option value="720p">720p</option>
+            <option value="480p">480p</option>
+            <option value="worst">Lowest</option>
+          </select>
+        </label>
+        <p class="sub" style="margin:2px 0 8px">Quality is applied by the recorder where the site and capture support it.</p>
+        <div class="acct-actions" style="padding:0">
+          <span class="spacer"></span>
+          <button class="primary xs" id="sch-save" onclick="saveSchedule()">Save schedule</button>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -6610,7 +6690,7 @@ document.addEventListener('keydown', (e) => {
     // Close whichever modal is open (dialog first, it returns a Promise)
     const dlg = document.getElementById('dialog-modal');
     if (dlg && dlg.classList.contains('show')) { dialogCancel(); return; }
-    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal','account-modal','update-modal'].forEach(id => {
+    ['palette-modal','bulkadd-modal','preview-modal','upgrade-modal','account-modal','update-modal','schedule-modal'].forEach(id => {
       const m = document.getElementById(id);
       if (m && m.classList.contains('show')) m.classList.remove('show');
     });
@@ -6835,6 +6915,102 @@ async function unpairBridge() {
     toast('All dashboards unpaired', 'info');
     refreshBridge();
   } catch (e) { toast('Could not unpair: ' + e.message, 'error'); }
+}
+
+// ── Recording schedules + per-model quality UI ────────────────────────────
+const _SCH_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+function openSchedules() {
+  const m = document.getElementById('schedule-modal'); if (!m) return;
+  buildSchDayChips();
+  m.classList.add('show');
+  loadSchedules();
+}
+function closeSchedules(event) {
+  if (event && event.target && event.target.id !== 'schedule-modal') return;
+  const m = document.getElementById('schedule-modal'); if (m) m.classList.remove('show');
+}
+function buildSchDayChips() {
+  const box = document.getElementById('sch-days'); if (!box || box.childElementCount) return;
+  _SCH_DAYS.forEach((d, i) => {
+    const c = document.createElement('span'); c.className = 'sch-day'; c.dataset.day = i; c.textContent = d;
+    c.onclick = () => c.classList.toggle('on'); box.appendChild(c);
+  });
+}
+function _schGetDays() { return Array.from(document.querySelectorAll('#sch-days .sch-day.on')).map(c => parseInt(c.dataset.day, 10)); }
+function _schSetDays(days) { const set = new Set(days || []); document.querySelectorAll('#sch-days .sch-day').forEach(c => c.classList.toggle('on', set.has(parseInt(c.dataset.day, 10)))); }
+async function loadSchedules() {
+  let data; try { data = await (await fetch('/api/live/prefs', { cache: 'no-store' })).json(); } catch (_) { data = { models: {}, enforce: false }; }
+  const cb = document.getElementById('sch-enforce-cb'); if (cb) cb.checked = !!data.enforce;
+  const note = document.getElementById('sch-enforce-note');
+  if (note) note.textContent = data.enforce
+    ? 'On. Trove starts and stops scheduled models automatically, and never starts recording while the drive is unavailable.'
+    : 'Off. Schedules are saved but not acted on. Turn on to have Trove honor them.';
+  renderSchList(data.models || {});
+}
+function renderSchList(models) {
+  const box = document.getElementById('sch-list'); if (!box) return;
+  box.innerHTML = '';
+  const keys = Object.keys(models).filter(k => models[k] && models[k].schedule);
+  if (!keys.length) { const e = document.createElement('div'); e.className = 'sch-empty'; e.textContent = 'No schedules yet.'; box.appendChild(e); return; }
+  keys.forEach(k => {
+    const idx = k.lastIndexOf('|'); const u = k.slice(0, idx), s = k.slice(idx + 1);
+    const m = models[k]; const sc = m.schedule || {}; const q = m.quality || '';
+    const row = document.createElement('div'); row.className = 'sch-item';
+    const kk = document.createElement('span'); kk.className = 'k'; kk.textContent = u;
+    const site = document.createElement('span'); site.className = 'w'; site.textContent = s;
+    const win = document.createElement('span'); win.className = 'w';
+    const dd = (sc.days && sc.days.length) ? sc.days.map(d => _SCH_DAYS[d]).join(' ') : 'every day';
+    win.textContent = sc.enabled ? ((sc.start || '--') + ' to ' + (sc.end || '--') + ', ' + dd + (q ? (', ' + q) : '')) : 'disabled';
+    const sp = document.createElement('span'); sp.className = 'sp';
+    const edit = document.createElement('button'); edit.className = 'ghost xs'; edit.textContent = 'Edit'; edit.onclick = () => editSchedule(u, s, m);
+    const del = document.createElement('button'); del.className = 'ghost xs'; del.textContent = 'Remove'; del.onclick = () => removeSchedule(u, s);
+    row.appendChild(kk); row.appendChild(site); row.appendChild(win); row.appendChild(sp); row.appendChild(edit); row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+function editSchedule(u, s, m) {
+  document.getElementById('sch-user').value = u;
+  document.getElementById('sch-site').value = s;
+  const sc = (m && m.schedule) || {};
+  document.getElementById('sch-enabled').checked = !!sc.enabled;
+  _schSetDays(sc.days || []);
+  if (sc.start) document.getElementById('sch-start').value = sc.start;
+  if (sc.end) document.getElementById('sch-end').value = sc.end;
+  document.getElementById('sch-quality').value = (m && m.quality) || '';
+  document.getElementById('sch-user').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function saveSchedule() {
+  const username = document.getElementById('sch-user').value.trim();
+  const site = document.getElementById('sch-site').value.trim();
+  if (!username || !site) { toast('Enter a username and site', 'error'); return; }
+  const payload = {
+    username, site,
+    schedule: {
+      enabled: document.getElementById('sch-enabled').checked,
+      days: _schGetDays(),
+      start: document.getElementById('sch-start').value,
+      end: document.getElementById('sch-end').value,
+    },
+    quality: document.getElementById('sch-quality').value,
+  };
+  try {
+    const r = await fetch('/api/live/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (r.ok) { toast('Schedule saved', 'success'); loadSchedules(); }
+    else { const d = await r.json(); toast('Could not save: ' + (d.error || r.status), 'error'); }
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+}
+async function removeSchedule(u, s) {
+  try {
+    await fetch('/api/live/prefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u, site: s, remove: true }) });
+    toast('Schedule removed', 'info'); loadSchedules();
+  } catch (e) { toast('Could not remove: ' + e.message, 'error'); }
+}
+async function toggleEnforce() {
+  const cb = document.getElementById('sch-enforce-cb');
+  try {
+    await fetch('/api/live/schedule/enforce', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enforce: cb.checked }) });
+    loadSchedules();
+  } catch (e) { toast('Could not update: ' + e.message, 'error'); if (cb) cb.checked = !cb.checked; }
 }
 function renderAccountModal(s) {
   s = s || { available: false, connected: false };
@@ -8665,6 +8841,155 @@ def api_live_drive():
     except Exception:  # noqa: BLE001
         st["recording"] = 0
     return jsonify(st)
+
+
+# ── Per-model schedule + quality preferences (spec §6.2) ───────────────────
+# Opt-in, non-destructive: a model is only ever auto-started/stopped by the
+# scheduler if it has an ENABLED schedule rule AND the operator turned the
+# scheduler on (default off). Prefs live in a sidecar JSON managed here, keyed
+# by "username|site"; the quality preference is persisted + exposed for the
+# capture backend to honor. The recorder's start/stop API does the acting.
+_LIVE_PREFS_PATH = DATA_DIR / "live_prefs.json"
+_LIVE_PREFS_LOCK = threading.RLock()
+_VALID_QUALITY = {"", "source", "best", "1080p", "720p", "480p", "worst"}
+
+
+def _live_prefs_load():
+    with _LIVE_PREFS_LOCK:
+        try:
+            with open(_LIVE_PREFS_PATH, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                data.setdefault("models", {})
+                data.setdefault("enforce", False)
+                return data
+        except (OSError, ValueError):
+            pass
+        return {"models": {}, "enforce": False}
+
+
+def _live_prefs_save(data):
+    with _LIVE_PREFS_LOCK:
+        tmp = str(_LIVE_PREFS_PATH) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+        os.replace(tmp, str(_LIVE_PREFS_PATH))
+
+
+def _sched_can_record():
+    """Starts are allowed only when the recordings drive is mounted."""
+    live_dir = getattr(_live, "live_dir", None) if _live else None
+    if not live_dir:
+        return False
+    try:
+        return bool(_drive_status_for(live_dir).get("available"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@app.route("/api/live/prefs")
+def api_live_prefs_get():
+    """All per-model schedule/quality prefs + the global enforce flag."""
+    return jsonify(_live_prefs_load())
+
+
+@app.route("/api/live/prefs", methods=["POST"])
+def api_live_prefs_set():
+    """Set one model's schedule and/or quality preference (merge)."""
+    body = request.get_json(silent=True) or {}
+    username = str(body.get("username", "")).strip()
+    site = str(body.get("site", "")).strip()
+    if not username or not site:
+        return jsonify({"error": "username and site required"}), 400
+    key = f"{username}|{site}"
+    data = _live_prefs_load()
+    if body.get("remove"):
+        data["models"].pop(key, None)
+        _live_prefs_save(data)
+        return jsonify({"ok": True, "removed": key})
+    entry = data["models"].get(key, {})
+    if "schedule" in body:
+        sched = body.get("schedule") or {}
+        if not isinstance(sched, dict):
+            return jsonify({"error": "schedule must be an object"}), 400
+        entry["schedule"] = {
+            "enabled": bool(sched.get("enabled")),
+            "days": [int(d) for d in (sched.get("days") or []) if 0 <= int(d) <= 6],
+            "start": str(sched.get("start", "")),
+            "end": str(sched.get("end", "")),
+        }
+    if "quality" in body:
+        q = str(body.get("quality", "")).strip().lower()
+        if q not in _VALID_QUALITY:
+            return jsonify({"error": "bad quality"}), 400
+        entry["quality"] = q
+    data["models"][key] = entry
+    _live_prefs_save(data)
+    return jsonify({"ok": True, "key": key, "entry": entry})
+
+
+@app.route("/api/live/schedule/enforce", methods=["POST"])
+def api_live_schedule_enforce():
+    """Turn the per-model schedule scheduler on/off (default off)."""
+    body = request.get_json(silent=True) or {}
+    data = _live_prefs_load()
+    data["enforce"] = bool(body.get("enforce"))
+    _live_prefs_save(data)
+    return jsonify({"ok": True, "enforce": data["enforce"]})
+
+
+@app.route("/api/live/schedule/plan")
+def api_live_schedule_plan():
+    """Read-only: what the schedules say should start/stop right now. Drives the
+    UI and is a safe way to see the scheduler's decision without it acting."""
+    import trove_schedule
+    from datetime import datetime as _dt
+    data = _live_prefs_load()
+    models = []
+    try:
+        if _live:
+            for m in (_live_snapshot_cached().get("models") or []):
+                models.append({"username": m.get("username"), "site": m.get("site"),
+                               "running": m.get("running")})
+    except Exception:  # noqa: BLE001
+        pass
+    can_record = _sched_can_record()
+    p = trove_schedule.plan(data["models"], models, _dt.now(), can_record=can_record)
+    return jsonify({"enforce": data["enforce"], "can_record": can_record, **p})
+
+
+def _schedule_loop():
+    """Apply per-model schedules via the recorder's own start/stop API. Opt-in
+    (data['enforce']); never starts while the drive is unavailable; only touches
+    models that have an enabled rule. Stops are always safe."""
+    import trove_schedule
+    from datetime import datetime as _dt
+    while True:
+        try:
+            if _live is not None:
+                data = _live_prefs_load()
+                if data.get("enforce"):
+                    models = [{"username": m.get("username"), "site": m.get("site"),
+                               "running": m.get("running")}
+                              for m in (_live_snapshot_cached().get("models") or [])]
+                    p = trove_schedule.plan(data["models"], models, _dt.now(),
+                                            can_record=_sched_can_record())
+                    for s in p.get("stop", []):
+                        try:
+                            _live.stop_model(s["username"], s["site"])
+                        except Exception:  # noqa: BLE001
+                            pass
+                    for s in p.get("start", []):
+                        try:
+                            _live.start_model(s["username"], s["site"])
+                        except Exception:  # noqa: BLE001
+                            pass
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(60)
+
+
+threading.Thread(target=_schedule_loop, name="trove-schedule", daemon=True).start()
 
 
 @app.route("/api/live/bulk_add", methods=["POST"])

@@ -48,6 +48,10 @@ $FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 $FFMPEG_SHA_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256"
 $ARIA2_VERSION = "1.37.0"
 $ARIA2_URL = "https://github.com/aria2/aria2/releases/download/release-$ARIA2_VERSION/aria2-$ARIA2_VERSION-win-64bit-build1.zip"
+# aria2 publishes no .sha256 sidecar, so pin the release zip's hash here to make
+# the download tamper-evident. Leave blank to skip (a warning is printed). Get it
+# once from a trusted copy: (Get-FileHash aria2-1.37.0-win-64bit-build1.zip -Algorithm SHA256).Hash
+$ARIA2_SHA256 = $env:TROVE_ARIA2_SHA256   # or hard-code the pinned value here
 
 $PkgDir  = $PSScriptRoot
 $RepoDir = Split-Path -Parent $PkgDir
@@ -144,6 +148,16 @@ if (-not $SkipBinaries) {
         Write-Step "Fetching aria2c $ARIA2_VERSION (github.com/aria2/aria2)"
         $zip = Join-Path $env:TEMP "trove_aria2.zip"
         Get-Zip $ARIA2_URL $zip
+        # Verify against the pinned hash when one is set (aria2 has no sidecar).
+        if ($ARIA2_SHA256) {
+            $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+            if ($ARIA2_SHA256.ToLower() -ne $actual) {
+                throw "aria2 SHA256 mismatch! expected=$ARIA2_SHA256 actual=$actual"
+            }
+            Write-Host "    sha256 OK ($actual)"
+        } else {
+            Write-Warning "No pinned aria2 SHA256 (set `$ARIA2_SHA256 or TROVE_ARIA2_SHA256 to verify). Download NOT checksum-verified."
+        }
         Expand-And-Grab $zip "aria2c.exe" $aria2Exe
         Remove-Item -Force $zip
     }

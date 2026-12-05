@@ -89,8 +89,12 @@ The script:
 1. Verifies the interpreter and PyInstaller.
 2. Fetches **ffmpeg** (gyan.dev release-essentials, checksum-verified against
    the publisher's `.sha256` sidecar) and **aria2c 1.37.0** (official GitHub
-   release) into `packaging/bin/`. These are **not committed** — they're fetched
-   fresh each clean build.
+   release) into `packaging/bin/`. aria2 ships no checksum sidecar, so pin its
+   hash to make the download tamper-evident: set `$ARIA2_SHA256` in `build.ps1`
+   or the `TROVE_ARIA2_SHA256` env var (get it once with
+   `(Get-FileHash <zip> -Algorithm SHA256).Hash`); unset, the build warns and
+   proceeds. These binaries are **not committed** — they're fetched fresh each
+   clean build.
 3. Runs PyInstaller against `trove.spec`.
 4. Prints the output folder, exe path, and total size.
 

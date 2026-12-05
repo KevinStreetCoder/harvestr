@@ -2175,6 +2175,15 @@ INDEX_HTML = r"""
 
   <div class="header-spacer" style="flex:1"></div>
 
+  <a class="trove-acct" id="trove-acct" href="http://127.0.0.1:8900/account"
+     target="_blank" rel="noopener" data-tip="Your Trove account, tier and quota"
+     aria-label="Your Trove account" hidden>
+    <span class="trove-acct-dot" id="trove-acct-dot" aria-hidden="true"></span>
+    <svg class="ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+    <span class="trove-acct-tier" id="trove-acct-tier">Account</span>
+    <span class="trove-acct-id" id="trove-acct-id"></span>
+  </a>
+
   <button class="theme-toggle" onclick="toggleTheme()"
           data-tip="Toggle light / dark theme" aria-label="Toggle light or dark theme">
     <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -6247,6 +6256,45 @@ def index():
     resp.headers["Pragma"] = "no-cache"
     resp.headers["Expires"] = "0"
     return resp
+
+
+@app.route("/api/trove/status")
+def api_trove_status():
+    """Masked, UI-safe snapshot of the recorder's link to the Trove account.
+
+    This is what ties the local recorder to an anonymous account: the chip in
+    the header reads from here. Never returns the recovery phrase or the full
+    account id (see trove_link.mask_account_id)."""
+    try:
+        import trove_link
+        link = trove_link.get_link()
+        # Lazily establish the authenticated connection on first read so the
+        # link is "automatic" without blocking startup.
+        if not link.connected and link.available:
+            link.connect()
+        return jsonify(link.status())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"available": False, "connected": False,
+                        "last_error": repr(exc)}), 200
+
+
+@app.route("/api/trove/connect", methods=["POST"])
+def api_trove_connect():
+    try:
+        import trove_link
+        return jsonify(trove_link.get_link().connect())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"available": False, "last_error": repr(exc)}), 200
+
+
+@app.route("/api/trove/activate", methods=["POST"])
+def api_trove_activate():
+    try:
+        import trove_link
+        voucher = (request.get_json(silent=True) or {}).get("voucher")
+        return jsonify(trove_link.get_link().activate(voucher=voucher))
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "reason": repr(exc)}), 200
 
 
 @app.route("/add")

@@ -20,7 +20,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from .db import accounts, sessions
+from .db import accounts, invoices, sessions
 
 
 def _row_to_dict(row) -> Optional[dict]:
@@ -370,3 +370,53 @@ class Store:
                 )
             )
         return int(result.rowcount or 0)
+
+    # --- payments: crypto (BTCPay) invoices --------------------------------
+
+    def create_invoice(
+        self, invoice_id: str, account_id: str, *, amount: str, currency: str, now: int
+    ) -> dict:
+        """Record a newly-created invoice (idempotent on the primary key)."""
+        with self.engine.begin() as conn:
+            existing = conn.execute(
+                select(invoices).where(invoices.c.invoice_id == invoice_id)
+            ).first()
+            if existing is None:
+                conn.execute(
+                    invoices.insert().values(
+                        invoice_id=invoice_id,
+                        account_id=account_id,
+                        amount=str(amount),
+                        currency=currency,
+                        status="New",
+                        granted=0,
+                        created_at=now,
+                    )
+                )
+            row = conn.execute(
+                select(invoices).where(invoices.c.invoice_id == invoice_id)
+            ).first()
+        return _row_to_dict(row)
+
+    def get_invoice(self, invoice_id: str) -> Optional[dict]:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(invoices).where(invoices.c.invoice_id == invoice_id)
+            ).first()
+        return _row_to_dict(row)
+
+    def mark_invoice_settled(self, invoice_id: str, now: int) -> bool:
+        """Atomically mark an invoice settled; return True only on the FIRST call.
+
+        The grant guard: an ``UPDATE ... WHERE granted = 0`` either flips the row
+        (rowcount 1 -> this is the first settlement, caller should grant) or
+        matches nothing (already granted -> caller must NOT grant again). Makes
+        the webhook idempotent against retries and duplicate deliveries.
+        """
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                invoices.update()
+                .where(invoices.c.invoice_id == invoice_id, invoices.c.granted == 0)
+                .values(status="Settled", granted=1, settled_at=now)
+            )
+            return int(result.rowcount or 0) == 1

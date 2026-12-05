@@ -77,6 +77,20 @@ class Settings:
     rl_account_window: int = 60
     rl_ip_max: int = 300
     rl_ip_window: int = 60
+    # --- payments (crypto / BTCPay), spec §7 -------------------------------
+    # Single source of truth for whether live checkout is on. Default OFF, so
+    # the public /upgrade page stays "coming soon" and NOTHING is charged until
+    # the operator flips TROVE_PAYMENTS_ENABLED=1 with a provisioned BTCPay.
+    payments_enabled: bool = False
+    # "mock" runs the whole invoice -> webhook -> entitlement flow locally with
+    # no external server; "real" talks to a BTCPay Greenfield API.
+    btcpay_mode: str = "mock"
+    plan_price: str = "12.00"
+    plan_currency: str = "USD"
+    btcpay_url: str = ""
+    btcpay_api_key: str = ""
+    btcpay_store_id: str = ""
+    btcpay_webhook_secret: str = ""
 
     @property
     def public_key_b64(self) -> str:
@@ -110,6 +124,14 @@ class Settings:
             rl_account_window=int(os.environ.get("TROVE_RL_ACCOUNT_WINDOW", "60")),
             rl_ip_max=int(os.environ.get("TROVE_RL_IP_MAX", "300")),
             rl_ip_window=int(os.environ.get("TROVE_RL_IP_WINDOW", "60")),
+            payments_enabled=os.environ.get("TROVE_PAYMENTS_ENABLED", "0") in ("1", "true", "True", "yes", "on"),
+            btcpay_mode=(os.environ.get("BTCPAY_MODE", "mock") or "mock").strip().lower(),
+            plan_price=os.environ.get("TROVE_PLAN_PRICE", "12.00").strip() or "12.00",
+            plan_currency=os.environ.get("TROVE_PLAN_CURRENCY", "USD").strip() or "USD",
+            btcpay_url=os.environ.get("BTCPAY_URL", "").strip(),
+            btcpay_api_key=os.environ.get("BTCPAY_API_KEY", "").strip(),
+            btcpay_store_id=os.environ.get("BTCPAY_STORE_ID", "").strip(),
+            btcpay_webhook_secret=os.environ.get("BTCPAY_WEBHOOK_SECRET", "").strip(),
         )
 
 

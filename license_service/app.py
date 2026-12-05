@@ -29,7 +29,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import text
 
 from . import admin as admin_auth
-from . import auth, quota, tokens
+from . import auth, payments, quota, tokens
 from .config import Settings, get_settings
 from .db import make_engine
 from .logging_config import configure_logging, get_logger
@@ -346,6 +346,128 @@ def create_app(
             "free_limit_override": snap.free_limit_override,
             "last_seen": acct["last_seen"],
         }
+
+    # ======================================================================
+    #  Payments (crypto via self-hosted BTCPay, non-custodial) -- spec §7.
+    #  Default OFF: with payments disabled the public pricing page stays
+    #  "coming soon" and nothing is charged. One env var (TROVE_PAYMENTS_ENABLED)
+    #  turns live checkout on once a real BTCPay server is provisioned.
+    # ======================================================================
+    btc = payments.BTCPayClient(cfg)
+
+    def _grant_paid_for_invoice(invoice: dict, now: int) -> dict:
+        """Grant the paid entitlement for a settled invoice and mint a token."""
+        account_id = invoice["account_id"]
+        acct = db.get_account(account_id)
+        expiry = now + cfg.paid_term_seconds
+        activation_id = uuid.uuid4().hex
+        db.set_paid(
+            account_id,
+            paid_expiry=expiry,
+            activation_id=activation_id,
+            machine_fingerprint=(acct or {}).get("machine_fingerprint") or "btcpay",
+        )
+        tokens.mint_entitlement(
+            private_seed=cfg.private_seed,
+            account_id=account_id,
+            tier="paid",
+            machine_fingerprint=(acct or {}).get("machine_fingerprint") or "btcpay",
+            activation_id=activation_id,
+            expiry=expiry,
+            issued_at=now,
+        )
+        return {"account_id": account_id, "paid_expiry": expiry}
+
+    def _process_webhook(raw: bytes, sig_header) -> Tuple[int, dict]:
+        """Verify a BTCPay webhook and, on InvoiceSettled, grant paid (idempotent)."""
+        secret = payments.resolve_webhook_secret(cfg)
+        if not payments.verify_signature(secret, raw, sig_header):
+            return 401, {"error": "bad_signature", "reason": "webhook_signature_invalid"}
+        event = payments.parse_event(raw)
+        if not payments.is_settled(event):
+            # Acknowledge other event types without acting (BTCPay retries on non-2xx).
+            return 200, {"ok": True, "ignored": str(event.get("type", "unknown"))}
+        invoice_id = payments.event_invoice_id(event)
+        if not invoice_id:
+            return 400, {"error": "bad_request", "reason": "missing_invoice_id"}
+        invoice = db.get_invoice(invoice_id)
+        if invoice is None:
+            return 404, {"error": "not_found", "reason": "unknown_invoice"}
+        now = now_fn()
+        first = db.mark_invoice_settled(invoice_id, now)
+        if not first:
+            # Already granted: idempotent no-op, still a success for the sender.
+            return 200, {"ok": True, "granted": False, "reason": "already_settled"}
+        grant = _grant_paid_for_invoice(invoice, now)
+        get_logger().info(
+            "btcpay invoice settled, paid granted", extra={"event": "pay_granted"}
+        )
+        return 200, {"ok": True, "granted": True, **grant}
+
+    @app.get("/pay/config")
+    async def pay_config():
+        """Public: whether live checkout is on, and the plan price. Drives the
+        pricing page's "coming soon" vs "subscribe" state."""
+        return {
+            "enabled": cfg.payments_enabled,
+            "mode": cfg.btcpay_mode if cfg.payments_enabled else None,
+            "price": cfg.plan_price,
+            "currency": cfg.plan_currency,
+            "plan": "monthly",
+            "coming_soon": not cfg.payments_enabled,
+        }
+
+    @app.post("/pay/invoice")
+    async def pay_invoice(request: Request):
+        """Signed, account-tied: create a crypto invoice for the monthly plan."""
+        if not cfg.payments_enabled:
+            return JSONResponse(status_code=404, content={"error": "disabled", "reason": "payments_not_enabled"})
+        ctx, _body, err = await _authenticate(request)
+        if err is not None:
+            return err
+        now = now_fn()
+        try:
+            inv = btc.create_invoice(ctx.account_id, amount=cfg.plan_price, currency=cfg.plan_currency)
+        except payments.PaymentError as exc:
+            return JSONResponse(status_code=502, content={"error": "provider", "reason": str(exc)})
+        if not inv.get("invoice_id"):
+            return JSONResponse(status_code=502, content={"error": "provider", "reason": "no_invoice_id"})
+        db.create_invoice(
+            inv["invoice_id"], ctx.account_id,
+            amount=str(inv.get("amount", cfg.plan_price)),
+            currency=inv.get("currency", cfg.plan_currency), now=now,
+        )
+        return {
+            "invoice_id": inv["invoice_id"],
+            "checkout_link": inv.get("checkout_link"),
+            "status": inv.get("status", "New"),
+            "amount": inv.get("amount", cfg.plan_price),
+            "currency": inv.get("currency", cfg.plan_currency),
+            "mock": cfg.btcpay_mode == "mock",
+        }
+
+    @app.post("/pay/btcpay/webhook")
+    async def pay_webhook(request: Request):
+        """BTCPay posts here on invoice events. HMAC-verified, idempotent grant."""
+        raw = await request.body()
+        sig = request.headers.get("BTCPay-Sig") or request.headers.get("btcpay-sig")
+        status, payload = _process_webhook(raw, sig)
+        return JSONResponse(status_code=status, content=payload)
+
+    @app.post("/pay/mock/settle")
+    async def pay_mock_settle(request: Request):
+        """Mock mode only: fire a correctly-signed InvoiceSettled webhook so the
+        full invoice -> webhook -> entitlement path is testable with no funds."""
+        if not (cfg.payments_enabled and cfg.btcpay_mode == "mock"):
+            return JSONResponse(status_code=404, content={"error": "disabled", "reason": "not_mock_mode"})
+        body = await _read_body(request)
+        invoice_id = str(body.get("invoice_id", "")).strip()
+        if not invoice_id:
+            return JSONResponse(status_code=400, content={"error": "bad_request", "reason": "missing_invoice_id"})
+        raw = payments.build_settled_event(invoice_id, store_id=cfg.btcpay_store_id)
+        sig = payments.sign_body(payments.resolve_webhook_secret(cfg), raw)
+        status, payload = _process_webhook(raw, sig)
+        return JSONResponse(status_code=status, content=payload)
 
     # ======================================================================
     #  Web UI (account-facing pages + admin console) and its static assets.

@@ -58,6 +58,24 @@ sessions = Table(
     Index("idx_sessions_acct_started", "account_id", "started_at"),
 )
 
+# Crypto (BTCPay) invoices. Zero-PII: a provider invoice id, the opaque account
+# it is tied to, the plan amount/currency, and status/timestamps. The ``granted``
+# flag makes the "InvoiceSettled -> grant paid" webhook idempotent: the same
+# invoice can never double-grant, however many times the webhook is delivered.
+invoices = Table(
+    "invoices",
+    metadata,
+    Column("invoice_id", String(128), primary_key=True),  # provider (or mock) id
+    Column("account_id", String(32), nullable=False),
+    Column("amount", String(32), nullable=False),
+    Column("currency", String(8), nullable=False),
+    Column("status", String(24), nullable=False, server_default="New"),
+    Column("granted", BigInteger, nullable=False, server_default="0"),  # 0/1
+    Column("created_at", BigInteger, nullable=False),
+    Column("settled_at", BigInteger, nullable=True),
+    Index("idx_invoices_account", "account_id"),
+)
+
 
 def make_engine(
     url: str,

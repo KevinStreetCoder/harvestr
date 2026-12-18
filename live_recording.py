@@ -40,6 +40,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 log = logging.getLogger("harvestr.live")
+# urllib3 logs each retried connection reset at WARNING ("Retrying (Retry(total=1,
+# ...)) after connection broken by 'ConnectionResetError(10054, ...)'"), which put
+# routine, already-recovered blips into the dashboard alert feed. A request that
+# still fails after its retries surfaces through the caller's own handling.
+logging.getLogger("urllib3.connectionpool").setLevel(logging.ERROR)
 
 
 # ── Alerts ring buffer ───────────────────────────────────────────────────────
@@ -528,6 +533,10 @@ class LiveManager:
         # storm, then wake the affected bots. No-op unless configured
         # (vpn_config.json / STRMNTR_VPN_ROTATE) -- see VPN_SETUP.md.
         self._vpn_watchdog = self._start_vpn_watchdog()
+        # Keep Windows from idle-sleeping while models are being watched: on
+        # 2026-10-12 the PC idle-slept mid-recording and Harvestr sat frozen for
+        # 14 days. Kill switch: STRMNTR_KEEP_AWAKE=0.
+        self._keep_awake = self._start_keep_awake()
         # Record which ffmpeg build (and TLS backend) captures will use, once,
         # in the background -- see ffmpeg_build_info for why it matters.
         def _probe_ffmpeg():
@@ -602,6 +611,59 @@ class LiveManager:
                     pass
                 _t.sleep(1800)  # every 30 min
         t = threading.Thread(target=_loop, name="live-tmp-sweeper", daemon=True)
+        t.start()
+        return t
+
+    def _start_keep_awake(self):
+        """Hold a Windows 'system required' power request while any model is
+        set to record, so idle sleep can't freeze the recorder.
+
+        The PC idle-slept at 17:44 on 2026-10-12 with ~80 captures running and
+        stayed asleep until 2026-10-26: two weeks with nothing recorded, then a
+        burst of DNS errors on wake. SetThreadExecutionState(ES_CONTINUOUS |
+        ES_SYSTEM_REQUIRED) only blocks the *idle* timer -- Sleep from the Start
+        menu, the power button or a closed lid still work, and the display may
+        still turn off. The request belongs to this thread and ends with the
+        process. Re-checked every 60 s; released when nothing is set to record.
+        Off with STRMNTR_KEEP_AWAKE=0; Windows only."""
+        if sys.platform != "win32" or os.environ.get("STRMNTR_KEEP_AWAKE", "1").strip() in ("0", "false", "no", "off"):
+            return None
+        try:
+            import ctypes
+            _set = ctypes.windll.kernel32.SetThreadExecutionState
+        except Exception as e:
+            log.debug(f"[live] keep-awake unavailable: {e}")
+            return None
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+
+        def _wanted() -> bool:
+            with self._lock:
+                bots = [rm.bot for rm in self._models.values()]
+            return any(getattr(b, "running", False) for b in bots)
+
+        def _loop() -> None:
+            held = False
+            while True:
+                try:
+                    want = _wanted()
+                except Exception:
+                    want = held
+                try:
+                    if want and not held:
+                        if _set(ES_CONTINUOUS | ES_SYSTEM_REQUIRED):
+                            held = True
+                            log.info("[live] keep-awake: holding off Windows idle sleep "
+                                     "while models are set to record (STRMNTR_KEEP_AWAKE=0 to disable)")
+                    elif not want and held:
+                        _set(ES_CONTINUOUS)
+                        held = False
+                        log.info("[live] keep-awake: released (no model is set to record)")
+                except Exception as e:
+                    log.debug(f"[live] keep-awake: {e}")
+                time.sleep(60)
+
+        t = threading.Thread(target=_loop, name="live-keep-awake", daemon=True)
         t.start()
         return t
 
@@ -1688,7 +1750,11 @@ class LiveManager:
         prev = getattr(self, "_net_prev", None)  # dict {nic: bytes_recv}
         self._net_prev = cur
         self._net_prev_time = now
-        if not isinstance(prev, dict) or not prev:  # first sample
+        # First sample -- or a second request that raced the first one at boot:
+        # it read _net_prev_time as None, then saw the _net_prev the other thread
+        # had just stored, and died on now - None (TypeError in /api/live/summary
+        # right after each restart, 2026-10-26 15:56 and 16:33).
+        if not isinstance(prev, dict) or not prev or prev_t is None:
             return getattr(self, "_network_bps", 0.0)
         dt = (now - prev_t) or 1.0
         # MAX single-interface rate, not the sum -- the VPN tunnel and the physical
@@ -1698,7 +1764,10 @@ class LiveManager:
             p = prev.get(nic)
             if p is not None and v >= p:
                 r = (v - p) / dt
-                if r > bps:
+                # > 10 Gbit/s is a counter that jumped (adapter reset, VPN
+                # reconnect), not traffic: such samples (4-75 GB/s on
+                # 2026-10-26) flattened the dashboard's network graph.
+                if r > bps and r < 1.25e9:
                     bps = r
         self._network_bps = bps
         samples = getattr(self, "_net_samples", None)

@@ -595,6 +595,26 @@ class Bot(Thread):
         n = max(1, self._ratelimit_streak)
         return float(min(self.sleep_on_ratelimit, 30 * 2 ** min(n - 1, 8)))
 
+    def _status_after_miss(self) -> Optional[Status]:
+        """From the 2nd consecutive miss on a PUBLIC model (no stream URL, or a
+        capture that produced nothing), ask the site once whether the model is
+        still broadcasting at all. Sites opt in with statusAfterMissingStream()
+        returning PRIVATE / OFFLINE, or None when in doubt.
+
+        Bulk pollers skip PUBLIC bots, so a model whose show had ended stayed
+        PUBLIC and was retried blind until the miss count tripped ERROR: 38
+        "Error on downloading" alerts in 30 min on 2026-10-26, each followed
+        seconds later by the poller's "No stream". OFFLINE hands the model back
+        to the poller, which flips it to PUBLIC again as soon as it is live."""
+        hook = getattr(self, "statusAfterMissingStream", None)
+        if hook is None or self._consec_dl_fail < 2 or not self.running or self.quitting:
+            return None
+        try:
+            return hook()
+        except Exception as e:
+            self.logger.debug(f"status check after a missing stream failed: {type(e).__name__}: {e}")
+            return None
+
     def _dl_fail_threshold(self) -> int:
         """Consecutive failed attempts before a PUBLIC model shows ERROR (logged
         once). 3 on the default backoff, i.e. ~3 min (60 + 120 s) of drop; with
@@ -1201,6 +1221,10 @@ class Bot(Thread):
                                 # after several CONSECUTIVE failures. (`not video_url`
                                 # also catches the [] some sites return.)
                                 self._consec_dl_fail += 1
+                                _st = self._status_after_miss()
+                                if _st is not None:
+                                    self.setStatus(_st)   # logs e.g. 'No stream'
+                                    continue              # back to the poller
                                 _thr = self._dl_fail_threshold()
                                 if self._consec_dl_fail >= _thr:
                                     self.sc = Status.ERROR
@@ -1264,9 +1288,15 @@ class Bot(Thread):
                                 # went private, so the loop used to retry blind.
                                 # A site that defines the hook gets one cheap
                                 # status call; it only answers when positive.
+                                _st = self._status_after_miss()   # 2nd+ miss: private/off/paused
+                                if _st is not None:
+                                    self.setStatus(_st)
+                                    continue
                                 _recheck = getattr(self, "recheckAfterFailedCapture", None)
                                 if (_recheck is not None and self.bulk_update
-                                        and self.running and not self.quitting):
+                                        and self.running and not self.quitting
+                                        and not (self._consec_dl_fail >= 2
+                                                 and hasattr(self, "statusAfterMissingStream"))):
                                     try:
                                         _st = _recheck()
                                     except Exception as e:

@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import random
 import hashlib
 import collections
 import threading
@@ -255,6 +256,32 @@ class CamSoda(Bot):
     # getStatusBulk stops a pass after this many network failures in a row.
     _NET_ABORT_AFTER: int = 3
 
+    # Status-poll self-throttle (see getStatusBulk). One shared session polls
+    # every running CamSoda model back-to-back, then the bulk manager loops
+    # again after 10 s -- effectively continuous polling. A fixed ~1 req/s drew
+    # a 429 STORM across the roster (nothing failed -- we honor the 2 s retry --
+    # but the volume risks a harder/longer block). So pace adaptively: a base
+    # gap between models that grows while 429s keep coming and eases back when
+    # they stop, Retry-After honored when CamSoda sends it, and jitter so we
+    # don't sit on CamSoda's rate-window boundary. NB: 'status' requests fall
+    # into cf_session's fast 'hls' bucket (12 burst / 30 rps), so this method is
+    # the only real brake on status-poll pressure.
+    _PACE_MIN: float = 1.5      # s between models when 429-free
+    _PACE_MAX: float = 6.0      # s between models while being rate-limited
+    _PACE_JITTER: float = 0.5   # + [0, J) random, to break lockstep
+    _RL_BACKOFF_BASE: float = 3.0   # first wait after a 429 (no Retry-After)
+    _RL_BACKOFF_CAP: float = 60.0   # exponential ceiling on that wait
+
+    @staticmethod
+    def _retryAfter(r) -> float:
+        """Seconds from a Retry-After header in its integer form, else 0.0.
+        CamSoda sends plain seconds; an HTTP-date form is ignored (-> backoff)."""
+        try:
+            v = (getattr(r, "headers", None) or {}).get("Retry-After")
+            return max(0.0, float(v)) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
     def __init__(self, username: str) -> None:
         super().__init__(username)
         self.vr = False  # CamSoda doesn't have VR
@@ -349,9 +376,15 @@ class CamSoda(Bot):
             return
 
         headers = cls.headers
-        consecutive_429 = 0
         consecutive_net = 0
         pending = [s for s in streamers if s.running]
+
+        # Adaptive pacing state for this pass (see the _PACE_* / _RL_* notes).
+        pace = cls._PACE_MIN        # current gap between models
+        rl_backoff = cls._RL_BACKOFF_BASE   # current wait after a 429
+
+        def _pause(secs: float) -> None:
+            time.sleep(max(0.0, secs) + random.uniform(0.0, cls._PACE_JITTER))
 
         for i, streamer in enumerate(pending):
             # Several network failures in a row (DNS, timeout, reset) mean the
@@ -364,11 +397,6 @@ class CamSoda(Bot):
                     rest.setStatus(Status.RATELIMIT)
                 break
 
-            # If we're getting hammered with 429s, back off harder
-            if consecutive_429 >= 3:
-                time.sleep(5.0)
-                consecutive_429 = 0
-
             try:
                 r = sess.get(
                     f"{cls.API_BASE}/{streamer.username}",
@@ -379,46 +407,44 @@ class CamSoda(Bot):
 
                 consecutive_net = 0
                 if r.status_code in (403, 429):
-                    consecutive_429 += 1
                     streamer.setStatus(Status.RATELIMIT)
-                    time.sleep(2.0)  # Extra delay on rate limit
+                    # Ease the whole pass off for every further model, and wait
+                    # out the server's Retry-After (or an exponential backoff)
+                    # before the next one so we stop feeding the storm.
+                    pace = min(pace * 1.5, cls._PACE_MAX)
+                    wait = cls._retryAfter(r) or rl_backoff
+                    rl_backoff = min(rl_backoff * 2.0, cls._RL_BACKOFF_CAP)
+                    _pause(wait)
                     continue
 
-                consecutive_429 = 0
+                # Clean response: relax the pace and reset the 429 backoff.
+                rl_backoff = cls._RL_BACKOFF_BASE
+                pace = max(cls._PACE_MIN, pace * 0.85)
 
                 if cls._isNoSuchUser(r):
                     streamer.setStatus(Status.NOTEXIST)
-                    time.sleep(0.5)
-                    continue
-
-                if cls._isRoomUnavailable(r):
+                elif cls._isRoomUnavailable(r):
                     streamer.setStatus(Status.RESTRICTED)
-                    time.sleep(0.5)
-                    continue
-
-                if r.status_code != 200:
+                elif r.status_code != 200:
                     cls._noteHttp(streamer, r)
                     streamer.setStatus(Status.UNKNOWN)
-                    time.sleep(0.5)
-                    continue
-
-                data = r.json()
-                streamer.lastInfo = data
-
-                if "error" in data and data["error"] == "No username found.":
-                    streamer.setStatus(Status.NOTEXIST)
-                elif "stream" not in data:
-                    streamer.setStatus(Status.UNKNOWN)
                 else:
-                    stream_data = data["stream"]
-                    if "edge_servers" in stream_data and len(stream_data["edge_servers"]) > 0:
-                        streamer.setStatus(Status.PUBLIC)
-                    elif "private_servers" in stream_data and len(stream_data["private_servers"]) > 0:
-                        streamer.setStatus(Status.PRIVATE)
-                    elif "token" in stream_data:
-                        streamer.setStatus(Status.OFFLINE)
-                    else:
+                    data = r.json()
+                    streamer.lastInfo = data
+                    if "error" in data and data["error"] == "No username found.":
+                        streamer.setStatus(Status.NOTEXIST)
+                    elif "stream" not in data:
                         streamer.setStatus(Status.UNKNOWN)
+                    else:
+                        stream_data = data["stream"]
+                        if "edge_servers" in stream_data and len(stream_data["edge_servers"]) > 0:
+                            streamer.setStatus(Status.PUBLIC)
+                        elif "private_servers" in stream_data and len(stream_data["private_servers"]) > 0:
+                            streamer.setStatus(Status.PRIVATE)
+                        elif "token" in stream_data:
+                            streamer.setStatus(Status.OFFLINE)
+                        else:
+                            streamer.setStatus(Status.UNKNOWN)
 
             except Exception as e:
                 # A network failure (DNS, timeout -- all OSError subclasses)
@@ -432,8 +458,8 @@ class CamSoda(Bot):
                     streamer.logger.warning(f"status poll failed: {exc_text(e)}")
                     streamer.setStatus(Status.ERROR)
 
-            # Pace requests: ~1 req/sec to stay under CamSoda's rate limit
-            time.sleep(1.0)
+            # Pace the next request -- grows under 429 pressure, eases when clear.
+            _pause(pace)
 
     def fetchInfo(self) -> Dict[str, Any]:
         """Fetch raw JSON info for the performer."""

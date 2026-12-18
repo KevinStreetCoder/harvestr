@@ -7,6 +7,14 @@ from streamonitor.enums import Status
 class BongaCams(Bot):
     site: str = 'BongaCams'
     siteslug: str = 'BC'
+    # Like XLoveCam: the BC edge often runs a little below real time
+    # (ffmpeg speed < 0.8x) while the file keeps growing. Restarting on that
+    # alone split shows into 1-30 MB pieces and, after 3 in a row, parked the
+    # model in a 60 s cooldown while it was live (136 low-speed restarts and
+    # 41 cooldowns in the 2026-10-10..12 run). Low speed now only counts once
+    # the output has also stopped growing; frozen-PTS / inactivity checks
+    # still catch real stalls. See ffmpeg.py's low-speed check.
+    ffmpeg_low_speed_needs_stall = True
 
     def __init__(self, username: str) -> None:
         super().__init__(username)

@@ -63,8 +63,13 @@ def _getVideoCamSoda(self_bot, url: str, filename: str) -> bool:
     seen_segs: set = set()
     total_bytes = 0
     consecutive_errors = 0
+    fetch_errors = 0        # consecutive playlist fetches that raised (timeouts...)
     stall_since = time.monotonic()
-    MAX_STALL = 45          # seconds with no new data → give up
+    MAX_STALL = 90          # seconds with no new data → give up (raised from 45:
+                            # CamSoda edges often go briefly unresponsive — curl 28,
+                            # 0 bytes — and 45s ended the file too eagerly, churning
+                            # end→restart→end. 90s rides out the blip; a truly-dead
+                            # stream is still caught fast by the 403/500 path below.)
     POLL_INTERVAL = 2.0     # how often to poll the media playlist
     init_url_last: Optional[str] = None
     init_bytes: Optional[bytes] = None
@@ -111,7 +116,7 @@ def _getVideoCamSoda(self_bot, url: str, filename: str) -> bool:
 
             # ── fetch media playlist ──
             try:
-                r = sess.get(url, headers=headers, timeout=10)
+                r = sess.get(url, headers=headers, timeout=20)
                 if r.status_code != 200:
                     consecutive_errors += 1
                     # 403 = token expired, 500 = stream ended on CDN
@@ -129,10 +134,20 @@ def _getVideoCamSoda(self_bot, url: str, filename: str) -> bool:
                     continue
                 playlist_text = r.content.decode("utf-8", errors="ignore")
                 consecutive_errors = 0
+                fetch_errors = 0
                 reached = True
             except Exception as e:
-                self_bot.logger.warning(f"Playlist fetch error: {exc_text(e)}")
-                time.sleep(POLL_INTERVAL)
+                # One WARNING per run of failures: an edge that times out keeps
+                # failing every pass until the stall guard ends the capture, and
+                # each pass used to add another alert line (3 in 45 s).
+                fetch_errors += 1
+                (self_bot.logger.warning if fetch_errors == 1 else self_bot.logger.debug)(
+                    f"Playlist fetch error: {exc_text(e)}"
+                    + (f" (x{fetch_errors})" if fetch_errors > 1 else ""))
+                # Back off a little on consecutive failures instead of hammering a
+                # slow/unresponsive edge every POLL_INTERVAL — give it room to
+                # recover within the (now 90s) stall window. Capped at 8s.
+                time.sleep(min(POLL_INTERVAL * fetch_errors, 8.0))
                 continue
 
             # ── parse EXT-X-MAP (init segment) ──
@@ -268,6 +283,22 @@ class CamSoda(Bot):
             return False
         return isinstance(data, dict) and data.get("error") == "No username found."
 
+    @staticmethod
+    def _isRoomUnavailable(r) -> bool:
+        """HTTP 400 {"error": "Sorry this room is unavailable.", "suggestions":
+        [...]}: CamSoda won't show this room to us -- closed, banned, or blocked
+        for our region. It is not a fault: report RESTRICTED ("maybe geo-block")
+        instead of UNKNOWN, which put the same WARNING with a 200-character body
+        into the alert feed every ~13 min for one model (curvymelanin) and
+        counted it as an error."""
+        if getattr(r, "status_code", 0) != 400:
+            return False
+        try:
+            data = r.json()
+        except Exception:
+            return False
+        return isinstance(data, dict) and "room is unavailable" in str(data.get("error", "")).lower()
+
     # code -> monotonic time it was last logged at WARNING (see _noteHttp)
     _http_note_at: Dict[int, float] = {}
     _http_note_lock = threading.Lock()
@@ -360,6 +391,11 @@ class CamSoda(Bot):
                     time.sleep(0.5)
                     continue
 
+                if cls._isRoomUnavailable(r):
+                    streamer.setStatus(Status.RESTRICTED)
+                    time.sleep(0.5)
+                    continue
+
                 if r.status_code != 200:
                     cls._noteHttp(streamer, r)
                     streamer.setStatus(Status.UNKNOWN)
@@ -413,6 +449,8 @@ class CamSoda(Bot):
                 return {"__status__": Status.RATELIMIT}
             elif self._isNoSuchUser(response):
                 return {"error": "No username found."}
+            elif self._isRoomUnavailable(response):
+                return {"__status__": Status.RESTRICTED}
             elif response.status_code != 200:
                 self._noteHttp(self, response)
                 return {"__status__": Status.UNKNOWN}

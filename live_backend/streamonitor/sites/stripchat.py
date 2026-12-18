@@ -19,6 +19,9 @@ from streamonitor.downloaders.hls import getVideoNativeHLS
 from streamonitor.enums import Status, Gender
 from streamonitor.utils.CloudflareDetection import looks_like_cf_html, looks_like_cf_block
 
+# A decrypted mouflon file token (see StripChat.m3u_decoder._token_ok).
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{6,64}")
+
 
 class StripChat(RoomIdBot):
     site = 'StripChat'
@@ -117,6 +120,10 @@ class StripChat(RoomIdBot):
         # the in-flight token -- the capture can't ride through; the LiveManager
         # restarts it on rotation to grab a fresh token (see tokens_ip_bound).
         self.tokens_ip_bound = True
+        # The live playlist holds only 3 segments (~6 s): the playlist writer
+        # may download each segment as soon as it is listed and feed ffmpeg
+        # local files -- only with STRMNTR_HLS_PREFETCH=1 (see hls._PREFETCH).
+        self.hls_prefetch = True
 
     def get_site_color(self):
         """Return the color scheme for this site"""
@@ -785,6 +792,33 @@ class StripChat(RoomIdBot):
         self.logger.debug(f"Unknown list status {status!r} for {self.username}")
         return Status.UNKNOWN
 
+    def statusAfterMissingStream(self):
+        """Bot.run() asks this from the 2nd consecutive miss on a PUBLIC model
+        (no stream URL, or a capture that produced nothing): one models/list call.
+
+        PRIVATE for a private/ticket show; OFFLINE when the list says the model
+        is off/idle, or public but not broadcasting (isLive False: the master
+        404s, see _statusFromListEntry); None on any doubt (call failed, model
+        not returned, or still live). Unlike recheckAfterFailedCapture, 'off'
+        counts here: by the 2nd miss the momentary 'off' of a flaky mobile
+        stream has had its retry, and an OFFLINE bot goes back to the bulk
+        poller, which makes it PUBLIC again as soon as the list says live."""
+        if not self.room_id:
+            return None
+        found = self._fetchModelsList(self.session, self.headers,
+                                      [self.room_id], self.logger)
+        entry = (found or {}).get(str(self.room_id))
+        if entry is None:
+            return None
+        status = entry.get('status')
+        if status in self._PRIVATE_STATUSES:
+            self.lastInfo = entry
+            return Status.PRIVATE
+        if status in self._OFFLINE_STATUSES or (status == 'public' and not entry.get('isLive')):
+            self.lastInfo = entry
+            return Status.OFFLINE
+        return None
+
     def recheckAfterFailedCapture(self):
         """One models/list call after a capture failed while this bot was PUBLIC.
 
@@ -952,6 +986,13 @@ class StripChat(RoomIdBot):
             hash_bytes = cls._get_hash_bytes(key)
             data = base64.b64decode(encrypted_b64 + "==")
             return bytes(a ^ b for a, b in zip(data, itertools.cycle(hash_bytes))).decode()
+
+        def _token_ok(t: str) -> bool:
+            # A real decrypted file token is short and URL-safe. "Decrypting" a
+            # part that was never encrypted yields random bytes, which almost
+            # always fail UTF-8 (-> exception -> raw kept, by luck) but ~0.1% of
+            # the time decode to junk like '@Nh\x12gą.Үsk' -> a URL that 404s.
+            return bool(_TOKEN_RE.fullmatch(t or ""))
         
         psch, pkey, pdkey = cls._getMouflonFromM3U(content)
         
@@ -997,12 +1038,22 @@ class StripChat(RoomIdBot):
                                         encrypted_part = uri_without_ext[last_us+1:]
                                         
                                         reversed_enc = encrypted_part[::-1]
-                                        decoded_part = _decode(reversed_enc, pdkey)
-                                        
-                                        new_map_uri = f'{url_before_encrypted}_{decoded_part}.mp4'
-                                        decoded.append(f'#EXT-X-MAP:URI="{new_map_uri}"')
-                                        i += 1
-                                        continue
+                                        try:
+                                            decoded_part = _decode(reversed_enc, pdkey)
+                                        except Exception:
+                                            decoded_part = None
+                                        # StripChat's init token is plain text today
+                                        # (2026-10-26: raw 'oij3Cj4cqHyZXCwc' -> 206,
+                                        # "decoded" '@Nh\x12gą.Үsk' -> 404 on every CDN,
+                                        # so ROCKMAASS22 failed every capture with
+                                        # "Failed to open an initialization section"
+                                        # while live). Upstream never decodes it; keep
+                                        # decoding only when the result is a real token.
+                                        if decoded_part is not None and _token_ok(decoded_part):
+                                            new_map_uri = f'{url_before_encrypted}_{decoded_part}.mp4'
+                                            decoded.append(f'#EXT-X-MAP:URI="{new_map_uri}"')
+                                            i += 1
+                                            continue
                         
                         decoded.append(line)
                         i += 1
@@ -1030,7 +1081,12 @@ class StripChat(RoomIdBot):
                                     encrypted = url_without_timestamp[second_last_underscore+1:]
                                     
                                     reversed_encrypted = encrypted[::-1]
-                                    decoded_segment = _decode(reversed_encrypted, pdkey)
+                                    try:
+                                        decoded_segment = _decode(reversed_encrypted, pdkey)
+                                    except Exception:
+                                        decoded_segment = None
+                                    if decoded_segment is None or not _token_ok(decoded_segment):
+                                        decoded_segment = encrypted   # was not encrypted: keep it
                                     
                                     decoded_uri = f"{url_before_encrypted}_{decoded_segment}_{timestamp_part}"
                                     

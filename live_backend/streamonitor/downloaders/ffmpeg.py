@@ -787,13 +787,20 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
             # a restart cannot make the CDN faster. A real stall still ends in
             # frozen-pts / inactivity below, or here once growth stops.
             if low_speed_start is not None and \
-               (now - low_speed_start) > FFSettings.SPEED_LOW_SUSTAIN_SEC and \
-               not (getattr(self, "ffmpeg_low_speed_needs_stall", False)
-                    and out_path
-                    and (now - last_output_growth) < FFSettings.SPEED_LOW_GROWTH_GRACE_SEC):
-                stalled = True
-                stall_reason = f"sustained low speed {int(now - low_speed_start)}s"
-                break
+               (now - low_speed_start) > FFSettings.SPEED_LOW_SUSTAIN_SEC:
+                _low_for = now - low_speed_start
+                # needs_stall bots tolerate low speed while the file keeps
+                # growing (don't split a slow-but-working edge) -- BUT only up
+                # to a hard ceiling, past which a stream stuck below real time
+                # is ended regardless, so it can't limp along ~200s behind the
+                # live edge until its segments expire.
+                _grace = (getattr(self, "ffmpeg_low_speed_needs_stall", False)
+                          and out_path
+                          and (now - last_output_growth) < FFSettings.SPEED_LOW_GROWTH_GRACE_SEC)
+                if not _grace or _low_for > FFSettings.SPEED_LOW_HARD_SUSTAIN_SEC:
+                    stalled = True
+                    stall_reason = f"sustained low speed {int(_low_for)}s"
+                    break
             
             # Triple inactivity detection (suspect → confirm)
             no_size = (now - last_output_growth) > FFSettings.SUSPECT_STALL_SEC

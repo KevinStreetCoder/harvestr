@@ -1918,9 +1918,17 @@ def _ffmpeg_dump_to_ts(self: Bot, url_or_path: str, headers: Dict[str, str], out
     # connection) the MP4 demuxer inside ffmpeg loses its place in the stream
     # and discards everything after it while ffmpeg keeps fetching segments.
     # Measured: nothing written for the full 60 s while 12-20 segments were
-    # opened. A live stream writes something for every segment, so 5 segment
-    # downloads with no output growth for 20 s means this ffmpeg can't recover.
-    DESYNC_SEC, DESYNC_SEGMENTS = 20, 5
+    # opened. A live stream writes something for every segment, so segment
+    # downloads with no output growth means this ffmpeg can't recover.
+    #
+    # Tightened from 20 s / 5 segments: the old gate often didn't trip until
+    # ~45-50 s (5 segments only accrue that slowly on a flaky edge), and every
+    # one of those seconds is lost capture -- the restart then resyncs to the
+    # live edge (-live_start_index) and recovers. 3 segments opened with zero
+    # bytes written across 15 s is already an unambiguous desync (a healthy
+    # stream grows the file for every segment, so no-growth never reaches 15 s),
+    # so ending here is safe and loses ~30 s less per event.
+    DESYNC_SEC, DESYNC_SEGMENTS = 15, 3
 
     def _watchdog():
         start = time.monotonic()

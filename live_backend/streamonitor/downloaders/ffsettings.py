@@ -22,6 +22,13 @@ class FFSettings:
     # For bots with ffmpeg_low_speed_needs_stall: low speed only counts once
     # the output file has also not grown for this long.
     SPEED_LOW_GROWTH_GRACE_SEC = 10
+    # Hard ceiling on sustained low speed, even for ffmpeg_low_speed_needs_stall
+    # bots whose file is still trickle-growing. The growth grace keeps a
+    # genuinely-slow-but-working edge (XLoveCam/BongaCams) from being split
+    # every ~35s, but a live stream held below real time for minutes is falling
+    # behind the live edge until its segments expire, not recovering -- so after
+    # this long, restart regardless of trickle-growth and resync to the edge.
+    SPEED_LOW_HARD_SUSTAIN_SEC = 120
     MAX_SINGLE_LAG_SEC = 12  # Single lag event above this = immediate stall
     MAX_CONSEC_SKIP_LINES = 5  # Consecutive skip messages = stall
     FALLBACK_NO_STDERR_SEC = 35  # No stderr activity fallback

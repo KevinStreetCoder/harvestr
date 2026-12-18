@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import requests.cookies
 from parameters import DEBUG, SEGMENT_TIME, CONTAINER, FFMPEG_PATH, FFMPEG_READRATE
 from .ffsettings import FFSettings
+from . import spawn_guard
 
 # Optional VPN-rotation ride-through. When the Mullvad exit is mid-rotation the
 # tunnel is briefly down, so every Mullvad-routed recording sees a gap. We skip
@@ -71,6 +72,14 @@ _RC_NAMES.update({-138: "connection timed out", -110: "host unreachable",
                   -111: "connection refused", -104: "connection reset"})
 
 
+# Exit codes meaning the stream URL itself is gone (see the abnormal-exit branch).
+_RC_URL_GONE = {
+    -_mktag(0xF8, '4', '0', '3'): "warning",   # private show / token rejected
+    -_mktag(0xF8, '4', '0', '4'): "info",      # show ended
+    -_mktag(0xF8, '4', 'X', 'X'): "warning",   # 401/410/429...
+}
+
+
 def describe_ffmpeg_rc(rc) -> str:
     """'3199971767 (invalid data ...)' for a raw ffmpeg return code."""
     try:
@@ -112,6 +121,13 @@ def ffmpeg_build_info(logger=None) -> dict:
                     break
         except Exception as e:
             info["version"] = f"unavailable ({type(e).__name__}: {e})"
+            if spawn_guard.is_block(e):
+                # Windows Application Control / Smart App Control refused it:
+                # say so at ERROR right at boot (live-errors.log + UI alerts).
+                info["blocked"] = True
+                spawn_guard.note_block(e, logger, FFMPEG_PATH)
+        else:
+            spawn_guard.note_ok(logger)
         _BUILD_INFO = info
     if logger is not None:
         try:
@@ -144,12 +160,23 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
     SEGMENT_FMT = fmt['segment_format']
     
     # Cache FFmpeg HLS capabilities
-    if not hasattr(self, '_hls_help_cache'):
+    if not getattr(self, '_hls_help_cache', ""):
+        # Only a real answer is cached. A refused (Smart App Control) or
+        # timed-out probe used to cache "" for the life of the bot, which made
+        # hls_supports() false for every option until Harvestr restarted.
+        if spawn_guard.blocked():
+            return False   # Windows is refusing ffmpeg right now (see spawn_guard)
         try:
             self._hls_help_cache = subprocess.check_output(
                 [FFMPEG_PATH, '-hide_banner', '-h', 'demuxer=hls'],
-                stderr=subprocess.STDOUT, timeout=5, text=True, errors='replace'
+                stderr=subprocess.STDOUT, timeout=5, text=True, errors='replace',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             )
+        except OSError as e:
+            if spawn_guard.is_block(e):
+                spawn_guard.note_block(e, self.logger, FFMPEG_PATH)
+                return False
+            self._hls_help_cache = ""
         except Exception:
             self._hls_help_cache = ""
     
@@ -523,13 +550,25 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
         
         # Start FFmpeg process
         process = None
+        if not spawn_guard.acquire_launch():
+            # Windows refused ffmpeg moments ago (see spawn_guard); retrying
+            # now would only cost another ~10 s reputation lookup.
+            self.logger.debug("ffmpeg is blocked by Windows Application Control - skipping capture")
+            break
         try:
             startupinfo = None
             creationflags = 0
             if sys.platform == 'win32':
                 startupinfo = subprocess.STARTUPINFO()
                 startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
+                startupinfo.wShowWindow = subprocess.SW_HIDE
+                # CREATE_NO_WINDOW is the fix for the popup storm: pythonw.exe has
+                # no console, so WITHOUT this flag every ffmpeg capture spawn makes
+                # Windows allocate a fresh visible console window -- and with a
+                # fleet restarting captures constantly that floods the screen with
+                # terminal popups. Keep CREATE_NEW_PROCESS_GROUP for signalling.
+                creationflags = (subprocess.CREATE_NO_WINDOW
+                                 | subprocess.CREATE_NEW_PROCESS_GROUP)
             
             _proxy = getattr(self, 'proxy', None)
             _env = {**os.environ, 'http_proxy': _proxy, 'https_proxy': _proxy,
@@ -550,8 +589,16 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
             )
             ever_started = True
         except OSError as e:
-            self.logger.error(f"FFmpeg start failed: {e}")
+            if spawn_guard.is_block(e):
+                spawn_guard.note_block(e, self.logger, FFMPEG_PATH)
+            else:
+                spawn_guard.release_probe()
+                self.logger.error(f"FFmpeg start failed: {e}")
             break
+        except BaseException:
+            spawn_guard.release_probe()   # never leave a probe slot held
+            raise
+        spawn_guard.note_ok(self.logger)
         
         # Monitoring state
         attempt_start = time.monotonic()
@@ -852,7 +899,11 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
             
             # Cooldown after multiple consecutive stalls
             if consecutive_stalls >= FFSettings.COOLDOWN_AFTER_CONSEC_STALLS:
-                log_stall(f"Cooldown {FFSettings.COOLDOWN_SLEEP_SEC}s (playlist {'stale' if playlist_stale() else 'active'})")
+                # A consequence of the stall logged just above, not a stall of
+                # its own: counting it inflated the stall count and put a second
+                # ERROR line in the alert feed for the same event.
+                self.logger.info(f"Cooldown {FFSettings.COOLDOWN_SLEEP_SEC}s after {consecutive_stalls} "
+                                 f"stalls in a row (playlist {'stale' if playlist_stale() else 'active'})")
                 end_cd = time.monotonic() + FFSettings.COOLDOWN_SLEEP_SEC
                 while time.monotonic() < end_cd and not stopping.stop:
                     time.sleep(1)
@@ -870,6 +921,19 @@ def getVideoFfmpeg(self: 'Bot', url, filename: str) -> bool:
             self.logger.info("FFmpeg ended normally.")
             break
         else:
+            _signed = ret - (1 << 32) if isinstance(ret, int) and ret > 0x7FFFFFFF else ret
+            _gone = _RC_URL_GONE.get(_signed)
+            if _gone:
+                # The stream URL itself answered 4xx: the show ended or went
+                # private, or the URL's token expired. Restarting ffmpeg on the
+                # SAME URL only gets the same answer (2026-10-26: [C4] three
+                # 404s in 50 s, one ERROR line each, then the no-data give-up).
+                # End this recording; the bot re-checks the status and starts
+                # again with a fresh URL if the show is still on.
+                getattr(self.logger, _gone)(
+                    f"ffmpeg exited with {describe_ffmpeg_rc(ret)}: stream URL gone "
+                    f"(show ended/private or token expired) - ending this recording")
+                break
             log_stall(f"Abnormal exit code {describe_ffmpeg_rc(ret)}; restarting (attempt {attempt}/{FFSettings.MAX_RESTARTS_ON_STALL})")
             # Early give-up for ghost/offline streams (single-file output only):
             # if ffmpeg keeps exiting abnormally without ever writing real data,
